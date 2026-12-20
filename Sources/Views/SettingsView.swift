@@ -317,7 +317,7 @@ struct SettingsView: View {
 
     private var aboutFooterCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("墨澜音乐 · Molan Lite v1.0.1")
+            Text("墨澜音乐 · Molan Lite v1.0.2")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(MolanPalette.ink)
             Text("基于墨澜音源 v2.4.0 架构全原生 Swift 净化重写，移除混淆与云端追踪，保留纯本地缓存与洛雪自定义 JS 音源兼容。")
@@ -551,59 +551,110 @@ struct CustomScriptsView: View {
     }
 }
 
-// MARK: - 实时解析诊断页
+// MARK: - 实时解析与播放流诊断页（支持一键复制全部日志）
 
 struct ResolveDiagnosticsView: View {
+    enum LogTab: String, CaseIterable, Identifiable {
+        case resolve = "后端解析"
+        case playback = "播放流日志"
+        var id: String { rawValue }
+    }
+
+    @EnvironmentObject private var settings: AppSettingsStore
+    @ObservedObject private var playLogs = PlaybackLogStore.shared
+    @State private var tab: LogTab = .resolve
     @State private var entries: [ResolveTraceEntry] = []
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
-                if entries.isEmpty {
-                    Text("暂无解析记录，去「发现」播一首歌看看命中了哪个后端吧。")
-                        .font(.subheadline)
-                        .foregroundStyle(MolanPalette.muted)
-                        .frame(maxWidth: .infinity)
-                        .molanCard(padding: 24)
-                } else {
-                    ForEach(entries) { entry in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: entry.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(entry.succeeded ? MolanPalette.green : MolanPalette.crimson)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text("\(entry.backendName) · \(entry.quality.shortBadge)")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(MolanPalette.ink)
-                                    Spacer()
-                                    Text("\(entry.latencyMs) ms")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(MolanPalette.muted)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    ForEach(LogTab.allCases) { item in
+                        MolanChipButton(title: item.rawValue, selected: tab == item) {
+                            tab = item
+                        }
+                    }
+                    Spacer()
+                }
+
+                if tab == .resolve {
+                    if entries.isEmpty {
+                        Text("暂无解析记录，去「发现」播一首歌看看命中了哪个后端吧。")
+                            .font(.subheadline)
+                            .foregroundStyle(MolanPalette.muted)
+                            .frame(maxWidth: .infinity)
+                            .molanCard(padding: 24)
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(entries) { entry in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: entry.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                        .foregroundStyle(entry.succeeded ? MolanPalette.green : MolanPalette.crimson)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text("\(entry.backendName) · \(entry.quality.shortBadge)")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(MolanPalette.ink)
+                                            Spacer()
+                                            Text("\(entry.latencyMs) ms")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(MolanPalette.muted)
+                                        }
+                                        Text("\(entry.songTitle) (\(entry.platform.shortLabel))")
+                                            .font(.caption2)
+                                            .foregroundStyle(MolanPalette.muted)
+                                        Text(entry.message)
+                                            .font(.caption2)
+                                            .foregroundStyle(entry.succeeded ? MolanPalette.green : MolanPalette.crimson)
+                                    }
                                 }
-                                Text("\(entry.songTitle) (\(entry.platform.shortLabel))")
-                                    .font(.caption2)
-                                    .foregroundStyle(MolanPalette.muted)
-                                Text(entry.message)
-                                    .font(.caption2)
-                                    .foregroundStyle(entry.succeeded ? MolanPalette.green : MolanPalette.crimson)
+                                .molanCard(cornerRadius: 16, padding: 12)
                             }
                         }
-                        .molanCard(cornerRadius: 16, padding: 12)
+                    }
+                } else {
+                    if playLogs.lines.isEmpty {
+                        Text("暂无播放流日志，点击任意歌曲起播后会自动记录 HTTP 状态、魔数、UTI 修正与播放状态。")
+                            .font(.subheadline)
+                            .foregroundStyle(MolanPalette.muted)
+                            .frame(maxWidth: .infinity)
+                            .molanCard(padding: 24)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(playLogs.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(line.contains("失败") || line.contains("错误") || line.contains("拒绝") ? MolanPalette.crimson : MolanPalette.ink)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .molanCard(cornerRadius: 16, padding: 14)
                     }
                 }
             }
             .padding(20)
         }
         .background(MolanPalette.cream.ignoresSafeArea())
-        .navigationTitle("解析诊断记录")
+        .navigationTitle("解析与播放诊断")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("复制") {
+                    let resolveText = entries.prefix(40).map {
+                        "[\($0.succeeded ? "OK" : "FAIL")] \($0.platform.rawValue) \($0.songTitle) | \($0.backendName) \($0.quality.rawValue) \($0.latencyMs)ms | \($0.message)"
+                    }.joined(separator: "\n")
+                    let combined = "=== 后端解析 ===\n\(resolveText)\n\n=== 播放流日志 ===\n\(playLogs.fullText)"
+                    UIPasteboard.general.string = combined
+                    MolanPalette.hapticSuccess()
+                    settings.showToast("已复制全部诊断日志")
+                }
                 Button("清空") {
                     Task {
                         await MolanAudioResolver.shared.clearTraces()
                         entries = []
+                        playLogs.clear()
                     }
                 }
             }

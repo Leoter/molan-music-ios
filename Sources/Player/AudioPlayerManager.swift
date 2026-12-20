@@ -25,6 +25,7 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var recents: [SongItem] = []
 
     private var player: AVPlayer?
+    private var streamProxy: AudioStreamProxy?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
@@ -240,16 +241,22 @@ final class AudioPlayerManager: ObservableObject {
     private func beginAVPlayer(url: URL, resolved: ResolvedAudio, song: SongItem) {
         currentResolved = resolved
         configureAudioSession()
+        PlaybackLogStore.shared.log("[Player] 起播 \(song.title) (\(song.platform.shortLabel)) | \(resolved.backendName) | \(resolved.actualQuality.shortBadge) | \(url.isFileURL ? "LOCAL" : (url.host ?? "REMOTE"))")
 
         let item: AVPlayerItem
         if url.isFileURL {
+            streamProxy?.invalidate()
+            streamProxy = nil
             item = AVPlayerItem(url: url)
         } else {
+            streamProxy?.invalidate()
             var headers = resolved.headers
             if headers["User-Agent"] == nil {
-                headers["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
+                headers["User-Agent"] = "AppleCoreMedia/1.0.0.21A329 (iPhone; U; CPU OS 17_0 like Mac OS X)"
             }
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            let proxy = AudioStreamProxy(headers: headers)
+            self.streamProxy = proxy
+            let asset = proxy.makeAsset(for: url)
             item = AVPlayerItem(asset: asset)
         }
 
@@ -268,12 +275,15 @@ final class AudioPlayerManager: ObservableObject {
                     if dur.isFinite && dur > 0 {
                         self.duration = dur
                     }
+                    PlaybackLogStore.shared.log("[Player] 就绪开播 duration=\(Int(self.duration))s")
                     self.updateNowPlayingInfo()
                 case .failed:
                     self.isLoading = false
                     self.isPlaying = false
-                    let errMsg = observed.error?.localizedDescription ?? "音频流加载失败"
-                    AppSettingsStore.shared.showToast("播放异常：\(errMsg)")
+                    let nsErr = observed.error as NSError?
+                    let errMsg = nsErr.map { "\($0.domain)(\($0.code)): \($0.localizedDescription)" } ?? "未知播放错误"
+                    PlaybackLogStore.shared.log("[Player] 播放失败 -> \(errMsg)")
+                    AppSettingsStore.shared.showToast("播放异常：\(observed.error?.localizedDescription ?? "音频流加载失败")")
                 default:
                     break
                 }
@@ -322,6 +332,8 @@ final class AudioPlayerManager: ObservableObject {
         statusObservation?.invalidate()
         statusObservation = nil
         player?.pause()
+        streamProxy?.invalidate()
+        streamProxy = nil
     }
 
     private func syncLyricIndex(for time: TimeInterval) {
