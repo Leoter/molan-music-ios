@@ -130,7 +130,10 @@ final class DownloadStore: ObservableObject {
             }
 
             let expected = resp.expectedContentLength
-            let ext = MediaCacheManager.detectExtension(url: remoteURL, response: http, fallback: resolved.actualQuality.defaultFileExtension)
+            let decryptor = resolved.ekey.flatMap { QMCv2Decryptor(ekey: $0) }
+            let ext = decryptor != nil
+                ? "flac"
+                : MediaCacheManager.detectExtension(url: remoteURL, response: http, fallback: resolved.actualQuality.defaultFileExtension)
             let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
             FileManager.default.createFile(atPath: tmpURL.path, contents: nil)
             let handle = try FileHandle(forWritingTo: tmpURL)
@@ -147,19 +150,21 @@ final class DownloadStore: ObservableObject {
             for try await byte in bytes {
                 buffer.append(byte)
                 if buffer.count >= 65536 {
-                    try handle.write(contentsOf: buffer)
+                    let outChunk = decryptor?.decrypt(buffer, atOffset: received) ?? buffer
+                    try handle.write(contentsOf: outChunk)
                     received += Int64(buffer.count)
                     buffer.removeAll(keepingCapacity: true)
                     if Date().timeIntervalSince(lastReport) >= 0.15 {
                         lastReport = Date()
                         let ratio = expected > 0 ? min(0.95, 0.30 + 0.65 * Double(received) / Double(expected)) : 0.65
                         let sizeStr = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
-                        updateTask(id: song.id, progress: ratio, status: "已接收 \(sizeStr)…")
+                        updateTask(id: song.id, progress: ratio, status: decryptor == nil ? "已接收 \(sizeStr)…" : "边下边解密 \(sizeStr)…")
                     }
                 }
             }
             if !buffer.isEmpty {
-                try handle.write(contentsOf: buffer)
+                let outChunk = decryptor?.decrypt(buffer, atOffset: received) ?? buffer
+                try handle.write(contentsOf: outChunk)
                 received += Int64(buffer.count)
             }
             try handle.close()

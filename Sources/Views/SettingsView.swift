@@ -317,7 +317,7 @@ struct SettingsView: View {
 
     private var aboutFooterCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("墨澜音乐 · Molan Lite v1.0.2")
+            Text("墨澜音乐 · Molan Lite v1.1.0")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(MolanPalette.ink)
             Text("基于墨澜音源 v2.4.0 架构全原生 Swift 净化重写，移除混淆与云端追踪，保留纯本地缓存与洛雪自定义 JS 音源兼容。")

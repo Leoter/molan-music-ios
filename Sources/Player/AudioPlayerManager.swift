@@ -221,12 +221,13 @@ final class AudioPlayerManager: ObservableObject {
 
                 self.beginAVPlayer(url: url, resolved: resolved, song: song)
 
-                // 边播边静默写入 LRU 音频盘缓存，下次重播零延迟零流量
+                // 边播边静默写入 LRU 音频盘缓存（含 QMCv2 自动解密存明文），下次重播零延迟零流量
                 MediaCacheManager.shared.cacheAudioInBackground(
                     from: resolved.url,
                     headers: resolved.headers,
                     song: song,
-                    quality: resolved.actualQuality
+                    quality: resolved.actualQuality,
+                    ekey: resolved.ekey
                 )
             } catch {
                 guard !Task.isCancelled else { return }
@@ -254,7 +255,7 @@ final class AudioPlayerManager: ObservableObject {
             if headers["User-Agent"] == nil {
                 headers["User-Agent"] = "AppleCoreMedia/1.0.0.21A329 (iPhone; U; CPU OS 17_0 like Mac OS X)"
             }
-            let proxy = AudioStreamProxy(headers: headers)
+            let proxy = AudioStreamProxy(headers: headers, ekey: resolved.ekey)
             self.streamProxy = proxy
             let asset = proxy.makeAsset(for: url)
             item = AVPlayerItem(asset: asset)

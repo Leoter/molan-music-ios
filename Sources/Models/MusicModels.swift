@@ -165,6 +165,8 @@ struct ResolvedAudio: Codable, Hashable {
     let fromCache: Bool
     let fromCustomScript: Bool
     var headers: [String: String] = [:]
+    /// QMCv2 加密无损流解密密钥（非空时由原生 QMCv2Decryptor 实时解密为标准 FLAC）
+    var ekey: String? = nil
 }
 
 /// 解析诊断日志

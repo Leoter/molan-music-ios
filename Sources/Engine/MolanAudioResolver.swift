@@ -32,9 +32,15 @@ actor MolanAudioResolver {
         let expireAt: Date
     }
 
+    private struct BackendResult {
+        let url: String
+        var ekey: String? = nil
+        var overrideQuality: AudioQuality? = nil
+    }
+
     private struct Backend {
         let name: String
-        let fetch: @Sendable (SongItem, AudioQuality) async throws -> String
+        let fetch: @Sendable (SongItem, AudioQuality) async throws -> BackendResult
     }
 
     private let cacheTTL: TimeInterval = 20 * 60
@@ -85,7 +91,8 @@ actor MolanAudioResolver {
                     latencyMs: 0,
                     fromCache: true,
                     fromCustomScript: hit.fromCustomScript,
-                    headers: hit.headers
+                    headers: hit.headers,
+                    ekey: hit.ekey
                 )
             }
 
@@ -116,14 +123,12 @@ actor MolanAudioResolver {
             }
         }
 
-        // 本平台所有源均失败 -> 触发跨平台智能换源（自动用「歌名 歌手」匹配最稳的 QQ 落月 v3 / 酷我官方）
-        if song.platform != .tx {
-            if let cross = await tryCrossPlatformMatch(originalSong: song, quality: quality) {
-                let cacheKey = "\(song.platform.rawValue)-\(song.songId)-\(quality.rawValue)"
-                setCached(key: cacheKey, value: cross)
-                MediaCacheManager.shared.refreshUsage(urlCacheCount: urlCache.count)
-                return cross
-            }
+        // 本平台所有源均失败 -> 触发跨平台智能换源
+        if let cross = await tryCrossPlatformMatch(originalSong: song, quality: quality) {
+            let cacheKey = "\(song.platform.rawValue)-\(song.songId)-\(quality.rawValue)"
+            setCached(key: cacheKey, value: cross)
+            MediaCacheManager.shared.refreshUsage(urlCacheCount: urlCache.count)
+            return cross
         }
 
         throw lastError
@@ -154,34 +159,51 @@ actor MolanAudioResolver {
         let keyword = "\(originalSong.title) \(originalSong.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return nil }
 
-        let candidates = await MusicSearchService.shared.searchSinglePlatform(.tx, keyword: keyword, limit: 3)
-        guard let matched = candidates.first else { return nil }
-
-        let tryQualities: [AudioQuality] = quality == .k320 ? [.k320, .k128] : [quality, .k320, .k128]
-        for q in tryQualities {
-            let start = Date()
-            if let rawURL = try? await fetchVkeys(version: "v3", mid: matched.songId, quality: q) {
-                let clean = MusicSearchService.cleanURL(rawURL)
-                let ms = Int(Date().timeIntervalSince(start) * 1000)
-                appendTrace(ResolveTraceEntry(
-                    platform: originalSong.platform,
-                    songTitle: originalSong.title,
-                    songId: originalSong.songId,
-                    quality: q,
-                    backendName: "智能换源·QQ落月v3",
-                    succeeded: true,
-                    latencyMs: ms,
-                    message: "原平台暂无可用源，已自动匹配 QQ 同名曲"
-                ))
-                return ResolvedAudio(
-                    url: clean,
-                    backendName: "自动换源·落月v3",
-                    requestedQuality: quality,
-                    actualQuality: q,
-                    latencyMs: ms,
-                    fromCache: false,
-                    fromCustomScript: false
-                )
+        // 非 QQ 平台优先匹配 QQ（落月 v3 + QMCv2 无损实时解密）
+        if originalSong.platform != .tx {
+            let candidates = await MusicSearchService.shared.searchSinglePlatform(.tx, keyword: keyword, limit: 3)
+            if let matched = candidates.first {
+                let tryQualities: [AudioQuality] = quality == .k320 ? [.k320, .k128] : [quality, .k320, .k128]
+                for q in tryQualities {
+                    let start = Date()
+                    if let rawURL = try? await fetchVkeys(version: "v3", mid: matched.songId, quality: q) {
+                        let clean = MusicSearchService.cleanURL(rawURL)
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        appendTrace(ResolveTraceEntry(
+                            platform: originalSong.platform, songTitle: originalSong.title, songId: originalSong.songId,
+                            quality: q, backendName: "智能换源·落月v3", succeeded: true, latencyMs: ms,
+                            message: "原平台暂无可用源，已匹配 QQ 同名曲"
+                        ))
+                        return ResolvedAudio(url: clean, backendName: "自动换源·落月v3", requestedQuality: quality, actualQuality: q, latencyMs: ms, fromCache: false, fromCustomScript: false)
+                    }
+                }
+                let start = Date()
+                if let qmc = try? await fetchMolanQMC(mid: matched.songId, quality: quality) {
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    appendTrace(ResolveTraceEntry(
+                        platform: originalSong.platform, songTitle: originalSong.title, songId: originalSong.songId,
+                        quality: qmc.overrideQuality ?? .flac, backendName: "智能换源·QMCv2无损", succeeded: true, latencyMs: ms,
+                        message: "已自动匹配 QQ 无损并启用本地实时解密"
+                    ))
+                    return ResolvedAudio(url: qmc.url, backendName: "自动换源·QMC无损", requestedQuality: quality, actualQuality: qmc.overrideQuality ?? .flac, latencyMs: ms, fromCache: false, fromCustomScript: false, ekey: qmc.ekey)
+                }
+            }
+        } else {
+            // QQ 自身全挂时，反向尝试酷我官方 nmobi
+            let kwList = await MusicSearchService.shared.searchSinglePlatform(.kw, keyword: keyword, limit: 3)
+            if let matched = kwList.first {
+                for q in [quality, .k320, .k128] {
+                    let start = Date()
+                    if let rawURL = try? await fetchKuwoOfficial(rid: matched.songId, quality: q) {
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        appendTrace(ResolveTraceEntry(
+                            platform: .tx, songTitle: originalSong.title, songId: originalSong.songId,
+                            quality: q, backendName: "智能换源·酷我官方", succeeded: true, latencyMs: ms,
+                            message: "已自动匹配酷我同名曲"
+                        ))
+                        return ResolvedAudio(url: MusicSearchService.cleanURL(rawURL), backendName: "自动换源·酷我", requestedQuality: quality, actualQuality: q, latencyMs: ms, fromCache: false, fromCustomScript: false)
+                    }
+                }
             }
         }
         return nil
@@ -275,26 +297,28 @@ actor MolanAudioResolver {
 
             let start = Date()
             do {
-                let rawURL = try await backend.fetch(song, target)
-                let cleanURL = MusicSearchService.cleanURL(rawURL)
+                let res = try await backend.fetch(song, target)
+                let cleanURL = MusicSearchService.cleanURL(res.url)
                 guard cleanURL.lowercased().hasPrefix("http") else {
                     throw ResolverError.invalidResponse("返回了无效链接")
                 }
+                let finalQ = res.overrideQuality ?? target
                 let ms = Int(Date().timeIntervalSince(start) * 1000)
                 failedBackendsUntil.removeValue(forKey: backend.name)
                 appendTrace(ResolveTraceEntry(
                     platform: song.platform, songTitle: song.title, songId: song.songId,
-                    quality: target, backendName: backend.name,
-                    succeeded: true, latencyMs: ms, message: "命中直链"
+                    quality: finalQ, backendName: backend.name,
+                    succeeded: true, latencyMs: ms, message: res.ekey == nil ? "命中明文直链" : "命中 QMCv2 无损（本地实时解密）"
                 ))
                 return ResolvedAudio(
                     url: cleanURL,
                     backendName: backend.name,
                     requestedQuality: requested,
-                    actualQuality: target,
+                    actualQuality: finalQ,
                     latencyMs: ms,
                     fromCache: false,
-                    fromCustomScript: false
+                    fromCustomScript: false,
+                    ekey: res.ekey
                 )
             } catch {
                 let ms = Int(Date().timeIntervalSince(start) * 1000)
@@ -355,56 +379,56 @@ actor MolanAudioResolver {
         switch platform {
         case .tx:
             var list: [Backend] = [
-                // 实测最稳最快：落月 v3 直接 1.1s 出完整无损 FLAC / 320k / 128k
-                Backend(name: "落月 v3") { song, q in try await self.fetchVkeys(version: "v3", mid: song.songId, quality: q) },
-                Backend(name: "落月 v2") { song, q in try await self.fetchVkeys(version: "v2", mid: song.songId, quality: q) },
-                Backend(name: "QMCv2 明文") { song, q in try await self.fetchMolanQMCPlain(mid: song.songId, quality: q) }
+                // 1. 落月 v3（明文极速直连）
+                Backend(name: "落月 v3") { song, q in BackendResult(url: try await self.fetchVkeys(version: "v3", mid: song.songId, quality: q)) },
+                // 2. QMCv2 无损实时解密（通杀 QQ 数字专辑 / 落月风控曲，原生实时解 .mflac 为标准 FLAC！）
+                Backend(name: "QMCv2 无损解密") { song, q in try await self.fetchMolanQMC(mid: song.songId, quality: q) },
+                // 3. 落月 v2 备用
+                Backend(name: "落月 v2") { song, q in BackendResult(url: try await self.fetchVkeys(version: "v2", mid: song.songId, quality: q)) }
             ]
             if quality == .atmosPlus {
                 list.insert(Backend(name: "落月 v3·全景声降级") { song, _ in
-                    try await self.fetchVkeys(version: "v3", mid: song.songId, quality: .atmos)
+                    BackendResult(url: try await self.fetchVkeys(version: "v3", mid: song.songId, quality: .atmos))
                 }, at: 1)
             }
             if quality == .k128 {
                 list.append(Backend(name: "落月 v3·兜底") { song, _ in
-                    try await self.fetchVkeysRaw(version: "v3", mid: song.songId, qualityNum: 6).url
+                    BackendResult(url: try await self.fetchVkeysRaw(version: "v3", mid: song.songId, qualityNum: 6).url)
                 })
             }
             return list
 
         case .kw:
             return [
-                // 实测存活：酷我官方车机 nmobi 直出明文 320k MP3 与 2000k FLAC
-                Backend(name: "酷我官方 nmobi") { song, q in try await self.fetchKuwoOfficial(rid: song.songId, quality: q) }
+                Backend(name: "酷我官方 nmobi") { song, q in BackendResult(url: try await self.fetchKuwoOfficial(rid: song.songId, quality: q)) }
             ]
 
         case .mg:
             return [
                 Backend(name: "咪咕官方 v2.4") { song, q in
                     let raw = try await self.fetchMiguOfficialBase(songId: song.songId)
-                    return await self.upgradeMiguQualityURL(raw, target: q)
+                    return BackendResult(url: await self.upgradeMiguQualityURL(raw, target: q))
                 }
             ]
 
         case .wy:
             return [
-                // 网易云先试官方外链直出（免费曲秒开），付费/无版权曲将自动触发跨平台换源匹配 QQ 落月 v3
-                Backend(name: "网易官方外链") { song, _ in try await self.fetchNetEaseOuter(id: song.songId) }
+                Backend(name: "网易官方外链") { song, _ in BackendResult(url: try await self.fetchNetEaseOuter(id: song.songId)) }
             ]
 
         case .kg:
             return [
-                Backend(name: "白姬 KG") { song, q in try await self.fetchBaijiKG(hash: song.songId, quality: q) }
+                Backend(name: "白姬 KG") { song, q in BackendResult(url: try await self.fetchBaijiKG(hash: song.songId, quality: q)) }
             ]
 
         case .qs:
             return [
-                Backend(name: "汽水明文主接口") { song, q in try await self.fetchMolanQishui(id: song.songId, quality: q) }
+                Backend(name: "汽水明文主接口") { song, q in BackendResult(url: try await self.fetchMolanQishui(id: song.songId, quality: q)) }
             ]
 
         case .joox:
             return [
-                Backend(name: "JOOX 解析接口") { song, q in try await self.fetchMolanJoox(mid: song.songId, quality: q) }
+                Backend(name: "JOOX 解析接口") { song, q in BackendResult(url: try await self.fetchMolanJoox(mid: song.songId, quality: q)) }
             ]
         }
     }
@@ -496,33 +520,52 @@ actor MolanAudioResolver {
         return res.url
     }
 
-    private func fetchMolanQMCPlain(mid: String, quality: AudioQuality) async throws -> String {
-        let levelMap: [AudioQuality: String] = [
-            .k128: "standard", .k320: "exhigh", .flac: "lossless",
-            .flac24bit: "hires", .hires: "hires",
-            .atmos: "zpyz", .atmosPlus: "zpqj", .master: "jymaster"
-        ]
-        guard let lvl = levelMap[quality] else {
-            throw ResolverError.unsupportedQuality("不支持 \(quality.shortBadge)")
+    /// 墨澜 QMCv2 无损实时解密接口：
+    /// 始终优先向 qmc.php 请求 `lossless`（返回 `.mflac` + 704 字符 `ekey`，由原生 QMCv2Decryptor 实时解为标准 FLAC），
+    /// 彻底规避 `standard`/`exhigh` 返回 iOS 不支持的 `.mgg` (Ogg Vorbis) 格式。
+    private func fetchMolanQMC(mid: String, quality: AudioQuality) async throws -> BackendResult {
+        let lvl: String
+        let outQuality: AudioQuality
+        switch quality {
+        case .hires, .flac24bit:
+            lvl = "hires"
+            outQuality = .hires
+        case .master:
+            lvl = "jymaster"
+            outQuality = .master
+        default:
+            // 128k / 320k / flac / atmos 均取真无损 lossless (.mflac)
+            lvl = "lossless"
+            outQuality = .flac
         }
+
         let encMid = mid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? mid
         let (_, json) = try await requestJSON(
             urlString: "http://molan.guoyue2010.cn/qmc.php?id=\(encMid)&level=\(lvl)",
             headers: ["X-API-key": "molan", "Accept": "application/json"],
-            timeout: 6
+            timeout: 7
         )
         let code = (json["code"] as? Int) ?? Int("\(json["code"] ?? 0)") ?? 0
         guard code == 200, let data = json["data"] as? [String: Any], let rawUrl = data["url"] as? String, !rawUrl.isEmpty else {
+            // 若请求 hires/master 失败，降级试 lossless
+            if lvl != "lossless" {
+                return try await fetchMolanQMC(mid: mid, quality: .flac)
+            }
             throw ResolverError.invalidResponse((json["msg"] as? String) ?? "code=\(code)")
         }
         let url = MusicSearchService.cleanURL(rawUrl)
-        if let ekey = data["ekey"] as? String, !ekey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ResolverError.invalidResponse("返回加密流，跳过")
+        let ekey = (data["ekey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if url.lowercased().contains(".mgg") {
+            throw ResolverError.invalidResponse("该曲仅返回 Ogg(.mgg)，iOS 暂不支持")
         }
-        if url.lowercased().contains(".mflac") || url.lowercased().contains(".mgg") {
-            throw ResolverError.invalidResponse("加密格式跳过")
+        if !ekey.isEmpty {
+            // 校验 ekey 可解码
+            guard QMCv2Decryptor(ekey: ekey) != nil else {
+                throw ResolverError.invalidResponse("QMCv2 ekey 解析失败")
+            }
+            return BackendResult(url: url, ekey: ekey, overrideQuality: outQuality)
         }
-        return url
+        return BackendResult(url: url, ekey: nil, overrideQuality: outQuality)
     }
 
     private func fetchKuwoOfficial(rid: String, quality: AudioQuality) async throws -> String {

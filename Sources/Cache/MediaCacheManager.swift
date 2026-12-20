@@ -141,8 +141,8 @@ final class MediaCacheManager: ObservableObject {
         }
     }
 
-    /// 播放时后台静默缓存音频流（不阻塞播放，自动去重 + 校验体积 + LRU 修剪）
-    func cacheAudioInBackground(from remoteURLString: String, headers: [String: String], song: SongItem, quality: AudioQuality) {
+    /// 播放时后台静默缓存音频流（若含 QMCv2 ekey 则自动解密保存为明文 .flac，下次零延迟秒播）
+    func cacheAudioInBackground(from remoteURLString: String, headers: [String: String], song: SongItem, quality: AudioQuality, ekey: String? = nil) {
         guard autoCacheWhilePlaying else { return }
         guard let remoteURL = URL(string: remoteURLString), remoteURL.scheme?.hasPrefix("http") == true else { return }
         let key = Self.audioKey(song: song, quality: quality)
@@ -161,7 +161,7 @@ final class MediaCacheManager: ObservableObject {
                 self.ioQueue.async { self.inFlightAudioCache.remove(key) }
             }
 
-            var req = URLRequest(url: remoteURL, timeoutInterval: 60)
+            var req = URLRequest(url: remoteURL, timeoutInterval: 90)
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
             for (k, v) in headers {
                 req.setValue(v, forHTTPHeaderField: k)
@@ -175,19 +175,43 @@ final class MediaCacheManager: ObservableObject {
                 }
                 let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path)
                 let size = (attrs?[.size] as? Int64) ?? 0
-                // 过滤掉异常空文件或错误 HTML 页面（< 32 KB）
                 guard size >= 32 * 1024 else {
                     try? FileManager.default.removeItem(at: tempURL)
                     return
                 }
-                let ext = Self.detectExtension(url: remoteURL, response: http, fallback: quality.defaultFileExtension)
+
+                // 若为 QMCv2 加密流，流式原地解密为标准明文 FLAC
+                var finalTemp = tempURL
+                var ext = Self.detectExtension(url: remoteURL, response: http, fallback: quality.defaultFileExtension)
+                if let ekey, !ekey.isEmpty, let decryptor = QMCv2Decryptor(ekey: ekey) {
+                    let decURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).flac")
+                    FileManager.default.createFile(atPath: decURL.path, contents: nil)
+                    let reader = try FileHandle(forReadingFrom: tempURL)
+                    let writer = try FileHandle(forWritingTo: decURL)
+                    defer {
+                        try? reader.close()
+                        try? writer.close()
+                    }
+                    var offset: Int64 = 0
+                    while true {
+                        let chunk = reader.readData(ofLength: 65536)
+                        if chunk.isEmpty { break }
+                        let plain = decryptor.decrypt(chunk, atOffset: offset)
+                        writer.write(plain)
+                        offset += Int64(chunk.count)
+                    }
+                    try? FileManager.default.removeItem(at: tempURL)
+                    finalTemp = decURL
+                    ext = "flac"
+                }
+
                 let safeName = "\(Self.stableHash(key)).\(ext)"
 
                 self.ioQueue.async {
                     let dest = self.audioDir.appendingPathComponent(safeName)
                     try? FileManager.default.removeItem(at: dest)
                     do {
-                        try FileManager.default.moveItem(at: tempURL, to: dest)
+                        try FileManager.default.moveItem(at: finalTemp, to: dest)
                         self.audioIndex[key] = AudioCacheRecord(
                             key: key,
                             fileName: safeName,
@@ -198,11 +222,11 @@ final class MediaCacheManager: ObservableObject {
                         self.trimLocked(limitBytes: self.maxCacheLimit.rawValue)
                         self.recalculateUsageOnIO()
                     } catch {
-                        try? FileManager.default.removeItem(at: tempURL)
+                        try? FileManager.default.removeItem(at: finalTemp)
                     }
                 }
             } catch {
-                // 静默忽略后台缓存失败，不影响正常播放
+                // 静默忽略后台缓存失败
             }
         }
     }

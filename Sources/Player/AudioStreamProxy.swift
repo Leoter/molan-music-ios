@@ -49,6 +49,7 @@ final class AudioStreamProxy: NSObject, AVAssetResourceLoaderDelegate, URLSessio
         let originalURL: URL
         var dataTask: URLSessionDataTask?
         var expectedStartOffset: Int64
+        var currentStreamOffset: Int64
         var maxRespondBytes: Int64?
         var respondedBytes: Int64 = 0
         var skippedBytes: Int64 = 0
@@ -62,12 +63,14 @@ final class AudioStreamProxy: NSObject, AVAssetResourceLoaderDelegate, URLSessio
             self.loadingRequest = loadingRequest
             self.originalURL = originalURL
             self.expectedStartOffset = offset
+            self.currentStreamOffset = offset
             self.maxRespondBytes = maxRespond
         }
     }
 
     private let loaderQueue = DispatchQueue(label: "com.leoter.molan.streamproxy")
     private var headers: [String: String]
+    private let decryptor: QMCv2Decryptor?
     private var pendingByTaskID: [Int: PendingTask] = [:]
     private var taskByLoadingRequest: [ObjectIdentifier: URLSessionDataTask] = [:]
     private lazy var session: URLSession = {
@@ -81,8 +84,13 @@ final class AudioStreamProxy: NSObject, AVAssetResourceLoaderDelegate, URLSessio
         return URLSession(configuration: cfg, delegate: self, delegateQueue: opQueue)
     }()
 
-    init(headers: [String: String]) {
+    init(headers: [String: String], ekey: String? = nil) {
         self.headers = headers
+        if let ekey, !ekey.isEmpty {
+            self.decryptor = QMCv2Decryptor(ekey: ekey)
+        } else {
+            self.decryptor = nil
+        }
         super.init()
     }
 
@@ -225,26 +233,7 @@ final class AudioStreamProxy: NSObject, AVAssetResourceLoaderDelegate, URLSessio
             return
         }
 
-        // 若尚未填写 contentInformationRequest，结合首包魔数 + 扩展名精准修正 UTI（彻底修复 QQ audio/x-ogg 坑）
-        if !pending.contentInfoFilled {
-            pending.contentInfoFilled = true
-            if let infoReq = pending.loadingRequest.contentInformationRequest {
-                let uti = Self.resolveAudioUTI(firstBytes: data, url: pending.originalURL, rawContentType: pending.rawContentType)
-                infoReq.contentType = uti
-                infoReq.isByteRangeAccessSupported = true
-                if pending.detectedTotalLength > 0 {
-                    infoReq.contentLength = pending.detectedTotalLength
-                }
-                if pending.expectedStartOffset == 0 {
-                    let magicHex = data.prefix(4).map { String(format: "%02x", $0) }.joined()
-                    logAsync("[StreamProxy] 魔数=\(magicHex) -> 修正UTI=\(uti)")
-                }
-            }
-        }
-
-        guard let dataReq = pending.loadingRequest.dataRequest else { return }
-
-        // 如果服务器忽略 Range 返回了 200 全文件，跳过前面的字节对齐到 requestedOffset
+        // 如果服务器忽略 Range 返回了 200 全文件，先跳过前面的字节对齐到 expectedStartOffset
         var chunk = data
         if pending.serverReturnedFullFile && pending.skippedBytes < pending.expectedStartOffset {
             let needSkip = pending.expectedStartOffset - pending.skippedBytes
@@ -256,6 +245,32 @@ final class AudioStreamProxy: NSObject, AVAssetResourceLoaderDelegate, URLSessio
                 pending.skippedBytes = pending.expectedStartOffset
             }
         }
+
+        // 若携带 QMCv2 密钥，按当前精确文件字节偏移原位解密成标准 FLAC/MP3 字节流
+        let chunkOffset = pending.currentStreamOffset
+        pending.currentStreamOffset += Int64(chunk.count)
+        if let decryptor {
+            chunk = decryptor.decrypt(chunk, atOffset: chunkOffset)
+        }
+
+        // 结合解密后的真实首包魔数 + 扩展名精准修正 UTI（彻底修复 QQ audio/x-ogg 与 .mflac）
+        if !pending.contentInfoFilled {
+            pending.contentInfoFilled = true
+            if let infoReq = pending.loadingRequest.contentInformationRequest {
+                let uti = Self.resolveAudioUTI(firstBytes: chunk, url: pending.originalURL, rawContentType: pending.rawContentType)
+                infoReq.contentType = uti
+                infoReq.isByteRangeAccessSupported = true
+                if pending.detectedTotalLength > 0 {
+                    infoReq.contentLength = pending.detectedTotalLength
+                }
+                if pending.expectedStartOffset == 0 {
+                    let magicHex = chunk.prefix(4).map { String(format: "%02x", $0) }.joined()
+                    logAsync("[StreamProxy] \(decryptor == nil ? "明文" : "QMCv2解密") 魔数=\(magicHex) -> UTI=\(uti)")
+                }
+            }
+        }
+
+        guard let dataReq = pending.loadingRequest.dataRequest else { return }
 
         if let limit = pending.maxRespondBytes {
             let remain = limit - pending.respondedBytes
