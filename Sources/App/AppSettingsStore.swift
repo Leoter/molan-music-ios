@@ -51,7 +51,7 @@ final class AppSettingsStore: ObservableObject {
         self.scriptsFile = DownloadPaths.appSupportDirectory.appendingPathComponent("custom_lx_scripts.json")
         let ud = UserDefaults.standard
         self.appearance = AppearanceMode(rawValue: ud.string(forKey: Keys.appearance) ?? "") ?? .light
-        self.playQuality = AudioQuality(rawValue: ud.string(forKey: Keys.playQuality) ?? "") ?? .flac
+        self.playQuality = AudioQuality(rawValue: ud.string(forKey: Keys.playQuality) ?? "") ?? .k320
         self.downloadQuality = AudioQuality(rawValue: ud.string(forKey: Keys.downloadQuality) ?? "") ?? .flac
         self.autoQualityFallback = ud.object(forKey: Keys.autoFallback) == nil ? true : ud.bool(forKey: Keys.autoFallback)
         self.customPriority = CustomScriptPriority(rawValue: ud.string(forKey: Keys.customPriority) ?? "") ?? .builtInFirst

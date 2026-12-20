@@ -254,7 +254,8 @@ final class AudioPlayerManager: ObservableObject {
         }
 
         let newPlayer = AVPlayer(playerItem: item)
-        newPlayer.automaticallyWaitsToMinimizeStalling = true
+        newPlayer.automaticallyWaitsToMinimizeStalling = false
+        item.preferredForwardBufferDuration = 4
         self.player = newPlayer
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
@@ -271,7 +272,8 @@ final class AudioPlayerManager: ObservableObject {
                 case .failed:
                     self.isLoading = false
                     self.isPlaying = false
-                    AppSettingsStore.shared.showToast("音频流加载失败，可点切歌或换音质重试")
+                    let errMsg = observed.error?.localizedDescription ?? "音频流加载失败"
+                    AppSettingsStore.shared.showToast("播放异常：\(errMsg)")
                 default:
                     break
                 }
