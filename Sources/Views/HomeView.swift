@@ -12,12 +12,21 @@ struct HomeView: View {
     let onQuickSearch: (String) -> Void
 
     @State private var featuredPlaylists: [RecommendedPlaylist] = []
+    @State private var dailySongsPreview: [SongItem] = []
     @State private var isLoading = false
+
+    private var dailyPlaylist: RecommendedPlaylist {
+        PlaylistService.makeDailyRecommendPlaylist()
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    // 0. 置顶：网易云官方免登录「每日推荐」大卡片
+                    dailyRecommendBanner
+                        .padding(.horizontal, 20)
+
                     // 1. 真实各平台首页推荐歌单横向大封面轮播
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -179,11 +188,85 @@ struct HomeView: View {
         }
     }
 
+    private var dailyRecommendBanner: some View {
+        NavigationLink {
+            PlaylistDetailView(playlist: dailyPlaylist)
+        } label: {
+            HStack(spacing: 14) {
+                DailyCalendarArtwork(size: 74, cornerRadius: 14)
+                    .shadow(color: MolanPalette.accent.opacity(0.28), radius: 8, y: 4)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text("每日歌曲推荐")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(MolanPalette.ink)
+                        Text("日推")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(MolanPalette.accent, in: Capsule())
+                    }
+
+                    if dailySongsPreview.isEmpty {
+                        Text("网易云每日更新 · 免登录直达无损播放")
+                            .font(.caption)
+                            .foregroundStyle(MolanPalette.muted)
+                            .lineLimit(2)
+                    } else {
+                        let preview = dailySongsPreview.prefix(3).map { "\($0.title) - \($0.artist)" }.joined(separator: " / ")
+                        Text(preview)
+                            .font(.caption)
+                            .foregroundStyle(MolanPalette.muted)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    MolanPalette.hapticLight()
+                    if let first = dailySongsPreview.first {
+                        player.play(song: first, inList: dailySongsPreview)
+                    } else {
+                        Task {
+                            let songs = await PlaylistService.shared.fetchNetEaseDailySongs(forceRefresh: false)
+                            await MainActor.run {
+                                self.dailySongsPreview = songs
+                                if let first = songs.first {
+                                    player.play(song: first, inList: songs)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(MolanPalette.accent, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(14)
+            .background(MolanPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(MolanPalette.border, lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func loadPlaylists(force: Bool) async {
         isLoading = true
-        let list = await PlaylistService.shared.fetchRecommended(platform: nil, forceRefresh: force)
+        async let plTask = PlaylistService.shared.fetchRecommended(platform: nil, forceRefresh: force)
+        async let dailyTask = PlaylistService.shared.fetchNetEaseDailySongs(forceRefresh: force)
+        let (list, daily) = await (plTask, dailyTask)
         await MainActor.run {
             self.featuredPlaylists = list
+            self.dailySongsPreview = daily
             self.isLoading = false
         }
     }

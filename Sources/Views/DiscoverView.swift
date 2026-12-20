@@ -255,7 +255,11 @@ struct DiscoverView: View {
     private func loadRecommendedPlaylists(force: Bool) async {
         let target = selectedPlatform
         isLoadingPlaylists = true
-        let list = await PlaylistService.shared.fetchRecommended(platform: target, forceRefresh: force)
+        var list = await PlaylistService.shared.fetchRecommended(platform: target, forceRefresh: force)
+        // 在「全部」或「网易云」视图下，把「每日推荐」固定置顶在第一位
+        if target == nil || target == .wy {
+            list.insert(PlaylistService.makeDailyRecommendPlaylist(), at: 0)
+        }
         await MainActor.run {
             if self.selectedPlatform == target {
                 self.playlists = list

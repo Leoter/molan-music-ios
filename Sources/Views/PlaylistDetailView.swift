@@ -16,10 +16,15 @@ struct PlaylistDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                // 1. Apple Music 居中大封面头部
+                // 1. Apple Music 居中大封面头部（日推歌单自动渲染高颜值苹果红日历封面）
                 VStack(spacing: 12) {
-                    CachedArtworkView(urlString: playlist.coverURL, size: 224, cornerRadius: 12)
-                        .shadow(color: .black.opacity(0.20), radius: 18, y: 8)
+                    if playlist.playlistId == PlaylistService.dailyRecommendPlaylistId {
+                        DailyCalendarArtwork(size: 224, cornerRadius: 14)
+                            .shadow(color: MolanPalette.accent.opacity(0.32), radius: 18, y: 8)
+                    } else {
+                        CachedArtworkView(urlString: playlist.coverURL, size: 224, cornerRadius: 12)
+                            .shadow(color: .black.opacity(0.20), radius: 18, y: 8)
+                    }
 
                     VStack(spacing: 5) {
                         Text(playlist.title)
@@ -171,6 +176,42 @@ struct PlaylistDetailView: View {
     }
 }
 
+/// 仿 Apple Music 风格苹果红动态日历封面（用于「每日推荐」卡片与详情页）
+struct DailyCalendarArtwork: View {
+    var size: CGFloat = 176
+    var cornerRadius: CGFloat = 12
+
+    private var monthText: String {
+        "\(Calendar.current.component(.month, from: Date()))月"
+    }
+
+    private var dayText: String {
+        "\(Calendar.current.component(.day, from: Date()))"
+    }
+
+    var body: some View {
+        ZStack {
+            MolanPalette.appleRedGradient
+            VStack(spacing: size * 0.02) {
+                Text(monthText)
+                    .font(.system(size: size * 0.12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .tracking(1)
+                Text(dayText)
+                    .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("每日推荐")
+                    .font(.system(size: size * 0.10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
 /// 仿 Apple Music 大封面歌单卡片（用于搜索页双列网格 & 主页横向流）
 struct PlaylistGridCard: View {
     let playlist: RecommendedPlaylist
@@ -179,24 +220,29 @@ struct PlaylistGridCard: View {
         VStack(alignment: .leading, spacing: 6) {
             GeometryReader { geo in
                 ZStack(alignment: .bottomLeading) {
-                    CachedArtworkView(urlString: playlist.coverURL, size: geo.size.width, cornerRadius: 12)
-                        .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
+                    if playlist.playlistId == PlaylistService.dailyRecommendPlaylistId {
+                        DailyCalendarArtwork(size: geo.size.width, cornerRadius: 12)
+                            .shadow(color: MolanPalette.accent.opacity(0.24), radius: 8, y: 4)
+                    } else {
+                        CachedArtworkView(urlString: playlist.coverURL, size: geo.size.width, cornerRadius: 12)
+                            .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
 
-                    // 左下角极简透明平台+播放量微标
-                    HStack(spacing: 4) {
-                        Text(playlist.platform.shortLabel)
-                            .font(.system(size: 10, weight: .bold))
-                        if !playlist.formattedPlayCount.isEmpty {
-                            Text(playlist.formattedPlayCount)
-                                .font(.system(size: 10, weight: .medium))
+                        // 左下角极简透明平台+播放量微标
+                        HStack(spacing: 4) {
+                            Text(playlist.platform.shortLabel)
+                                .font(.system(size: 10, weight: .bold))
+                            if !playlist.formattedPlayCount.isEmpty {
+                                Text(playlist.formattedPlayCount)
+                                    .font(.system(size: 10, weight: .medium))
+                            }
                         }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .environment(\.colorScheme, .dark)
+                        .padding(8)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .environment(\.colorScheme, .dark)
-                    .padding(8)
                 }
             }
             .aspectRatio(1, contentMode: .fit)

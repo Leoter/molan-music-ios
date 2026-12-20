@@ -63,8 +63,76 @@ actor PlaylistService {
         return result
     }
 
+    /// 虚拟歌单 ID：网易云官方免登录每日推荐（POST /api/v3/discovery/recommend/songs）
+    static let dailyRecommendPlaylistId = "__wy_daily_recommend__"
+
+    static func makeDailyRecommendPlaylist() -> RecommendedPlaylist {
+        let day = Calendar.current.component(.day, from: Date())
+        let month = Calendar.current.component(.month, from: Date())
+        return RecommendedPlaylist(
+            playlistId: dailyRecommendPlaylistId,
+            platform: .wy,
+            title: "每日推荐 · \(month)月\(day)日",
+            creator: "网易云每日更新",
+            coverURL: nil,
+            playCount: 0,
+            trackCount: 30,
+            summary: "每日自动更新的热门精选推荐，自动适配无损音源播放"
+        )
+    }
+
+    /// 网易云官方免登录「每日推荐歌曲」
+    func fetchNetEaseDailySongs(forceRefresh: Bool = false) async -> [SongItem] {
+        let key = "wy-daily-songs"
+        if !forceRefresh, let box = tracksCache[key], box.expireAt > Date() {
+            return box.value
+        }
+        var req = URLRequest(url: URL(string: "https://music.163.com/api/v3/discovery/recommend/songs")!, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.httpBody = Data()
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, _) = try? await session.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = root["data"] as? [String: Any],
+              let list = d["dailySongs"] as? [[String: Any]] else {
+            return []
+        }
+
+        let songs: [SongItem] = list.compactMap { item in
+            guard let idVal = item["id"], let rawTitle = item["name"] as? String else { return nil }
+            let singers = (item["ar"] as? [[String: Any]])?
+                .compactMap { $0["name"] as? String }
+                .map(MusicSearchService.cleanText)
+                .joined(separator: " / ") ?? "未知歌手"
+            let al = item["al"] as? [String: Any]
+            let albumName = MusicSearchService.cleanText((al?["name"] as? String) ?? "")
+            var pic = (al?["picUrl"] as? String).map(Self.httpsURL)
+            if let p = pic, !p.isEmpty { pic = "\(p)?param=500y500" }
+            let dt = TimeInterval((item["dt"] as? Int) ?? 0) / 1000.0
+            return SongItem(
+                songId: "\(idVal)",
+                platform: .wy,
+                title: MusicSearchService.cleanText(rawTitle),
+                artist: singers,
+                album: albumName,
+                duration: dt,
+                coverURL: pic
+            )
+        }
+
+        if !songs.isEmpty {
+            tracksCache[key] = CacheBox(value: songs, expireAt: Date().addingTimeInterval(ttl))
+        }
+        return songs
+    }
+
     /// 获取某张推荐歌单内的完整曲目列表
     func fetchTracks(for playlist: RecommendedPlaylist, forceRefresh: Bool = false) async -> [SongItem] {
+        if playlist.playlistId == Self.dailyRecommendPlaylistId {
+            return await fetchNetEaseDailySongs(forceRefresh: forceRefresh)
+        }
         let key = playlist.id
         if !forceRefresh, let box = tracksCache[key], box.expireAt > Date() {
             return box.value
@@ -185,30 +253,29 @@ actor PlaylistService {
         }
     }
 
-    // MARK: - 2. 网易云音乐推荐歌单 & 详情
+    // MARK: - 2. 网易云音乐首页推荐歌单（personalized 免登录直连） & 详情
 
     private func fetchNetEasePlaylists() async throws -> [RecommendedPlaylist] {
-        var req = URLRequest(url: URL(string: "https://music.163.com/api/playlist/highquality/list?cat=%E5%85%A8%E9%83%A8&limit=12")!, timeoutInterval: 8)
+        var req = URLRequest(url: URL(string: "https://music.163.com/api/personalized/playlist?limit=12")!, timeoutInterval: 8)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
 
         let (data, _) = try await session.data(for: req)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = root["playlists"] as? [[String: Any]] else { return [] }
+              let list = root["result"] as? [[String: Any]] else { return [] }
 
         return list.compactMap { item -> RecommendedPlaylist? in
             guard let idVal = item["id"], let rawTitle = item["name"] as? String else { return nil }
-            let creator = ((item["creator"] as? [String: Any])?["nickname"] as? String) ?? "网易云精选"
-            var cover = (item["coverImgUrl"] as? String).map(Self.httpsURL)
+            var cover = (item["picUrl"] as? String).map(Self.httpsURL)
             if let c = cover, !c.isEmpty { cover = "\(c)?param=400y400" }
-            let playCount = Int64("\(item["playCount"] ?? 0)") ?? 0
+            let playCount = Int64((item["playCount"] as? Double) ?? 0)
             let trackCount = (item["trackCount"] as? Int) ?? 0
             let copywriter = (item["copywriter"] as? String) ?? ""
             return RecommendedPlaylist(
                 playlistId: "\(idVal)",
                 platform: .wy,
                 title: MusicSearchService.cleanText(rawTitle),
-                creator: MusicSearchService.cleanText(creator),
+                creator: "网易云每日推荐",
                 coverURL: cover,
                 playCount: playCount,
                 trackCount: trackCount,

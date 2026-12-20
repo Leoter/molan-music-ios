@@ -142,7 +142,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("2.1.0 · Apple Music 风格")
+                        Text("2.2.0 · Apple Music 风格")
                             .foregroundStyle(MolanPalette.muted)
                     }
                     HStack {
