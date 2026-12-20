@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// 仿 Apple Music「主页（Listen Now）」
+/// - 直接拉取 QQ / 网易云 / 酷我 / 酷狗真实首页推荐歌单做横向大卡片流（点进即看真实歌单曲目）
+/// - 下方为最近播放横向大封面流 + 离线与秒播缓存快览
 struct HomeView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var downloads: DownloadStore
@@ -9,111 +11,88 @@ struct HomeView: View {
 
     let onQuickSearch: (String) -> Void
 
-    private struct FeaturedCard: Identifiable {
-        let id = UUID()
-        let eyebrow: String
-        let title: String
-        let subtitle: String
-        let keyword: String
-        let colors: [Color]
-        let symbol: String
-    }
-
-    private let featuredCards: [FeaturedCard] = [
-        FeaturedCard(
-            eyebrow: "为你精选",
-            title: "华语流行精选",
-            subtitle: "无损直连 · 热门单曲即点即听",
-            keyword: "周杰伦",
-            colors: [Color(red: 0.98, green: 0.22, blue: 0.34), Color(red: 0.62, green: 0.09, blue: 0.28)],
-            symbol: "music.mic"
-        ),
-        FeaturedCard(
-            eyebrow: "新歌热播",
-            title: "青春流行电台",
-            subtitle: "支持 QMCv2 无损实时解密",
-            keyword: "王俊凯 那页夏天",
-            colors: [Color(red: 0.16, green: 0.48, blue: 0.96), Color(red: 0.10, green: 0.22, blue: 0.56)],
-            symbol: "sparkles"
-        ),
-        FeaturedCard(
-            eyebrow: "经典回响",
-            title: "粤语黄金年代",
-            subtitle: "陈奕迅、张国荣与香港记忆",
-            keyword: "陈奕迅",
-            colors: [Color(red: 0.95, green: 0.45, blue: 0.16), Color(red: 0.60, green: 0.16, blue: 0.12)],
-            symbol: "guitars.fill"
-        ),
-        FeaturedCard(
-            eyebrow: "深夜节奏",
-            title: "R&B 灵魂律动",
-            subtitle: "陶喆、方大同与松弛节拍",
-            keyword: "陶喆",
-            colors: [Color(red: 0.48, green: 0.22, blue: 0.88), Color(red: 0.20, green: 0.10, blue: 0.45)],
-            symbol: "waveform"
-        )
-    ]
+    @State private var featuredPlaylists: [RecommendedPlaylist] = []
+    @State private var isLoading = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    // 1. Apple Music 标志性「为你精选」大卡片横向滑动
+                    // 1. 真实各平台首页推荐歌单横向大封面轮播
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("为你精选")
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(MolanPalette.ink)
-                            .padding(.horizontal, 20)
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                ForEach(featuredCards) { card in
-                                    Button {
-                                        MolanPalette.hapticLight()
-                                        onQuickSearch(card.keyword)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(card.eyebrow)
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(MolanPalette.muted)
-                                                .tracking(0.5)
-
-                                            ZStack(alignment: .bottomLeading) {
-                                                LinearGradient(
-                                                    colors: card.colors,
-                                                    startPoint: .topLeading,
-                                                    endPoint: .bottomTrailing
-                                                )
-                                                Image(systemName: card.symbol)
-                                                    .font(.system(size: 72, weight: .bold))
-                                                    .foregroundStyle(.white.opacity(0.16))
-                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                                                    .padding(18)
-
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    Text(card.title)
-                                                        .font(.title3.weight(.bold))
-                                                        .foregroundStyle(.white)
-                                                    Text(card.subtitle)
-                                                        .font(.caption)
-                                                        .foregroundStyle(.white.opacity(0.86))
-                                                        .lineLimit(1)
-                                                }
-                                                .padding(16)
-                                            }
-                                            .frame(width: 248, height: 158)
-                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                            .shadow(color: card.colors[0].opacity(0.24), radius: 10, y: 5)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        HStack {
+                            Text("为你精选歌单")
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(MolanPalette.ink)
+                            Spacer()
+                            if isLoading {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                                    .tint(MolanPalette.accent)
                             }
-                            .padding(.horizontal, 20)
+                        }
+                        .padding(.horizontal, 20)
+
+                        if featuredPlaylists.isEmpty && isLoading {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(MolanPalette.accent)
+                                Text("正在加载实时推荐歌单…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(MolanPalette.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 14) {
+                                    ForEach(featuredPlaylists.prefix(16)) { pl in
+                                        NavigationLink {
+                                            PlaylistDetailView(playlist: pl)
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(pl.platform.displayName)
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(MolanPalette.muted)
+
+                                                ZStack(alignment: .bottomLeading) {
+                                                    CachedArtworkView(urlString: pl.coverURL, size: 176, cornerRadius: 12)
+                                                        .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+
+                                                    if !pl.formattedPlayCount.isEmpty {
+                                                        Text(pl.formattedPlayCount)
+                                                            .font(.system(size: 10, weight: .semibold))
+                                                            .foregroundStyle(.white)
+                                                            .padding(.horizontal, 7)
+                                                            .padding(.vertical, 3)
+                                                            .background(.ultraThinMaterial, in: Capsule())
+                                                            .environment(\.colorScheme, .dark)
+                                                            .padding(8)
+                                                    }
+                                                }
+                                                .frame(width: 176, height: 176)
+
+                                                Text(pl.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(MolanPalette.ink)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.leading)
+
+                                                Text(pl.creator)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(MolanPalette.muted)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(width: 176)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                            }
                         }
                     }
 
-                    // 2. 最近播放横向大封面栏（如有历史）
+                    // 2. 最近播放横向大封面栏
                     if !player.recents.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("最近播放")
@@ -150,7 +129,7 @@ struct HomeView: View {
                         }
                     }
 
-                    // 3. 离线与智能缓存快览卡（简洁直观）
+                    // 3. 离线与智能缓存快览
                     VStack(alignment: .leading, spacing: 12) {
                         Text("离线与缓存")
                             .font(.title2.weight(.bold))
@@ -167,7 +146,7 @@ struct HomeView: View {
                                     MolanPalette.hapticLight()
                                     player.play(song: first, inList: downloads.tracks.map(\.song))
                                 } else {
-                                    settings.showToast("去搜索页下载喜欢的歌曲吧")
+                                    settings.showToast("去歌单或搜索页下载喜欢的歌曲吧")
                                 }
                             }
 
@@ -177,33 +156,7 @@ struct HomeView: View {
                                 value: "\(cache.usage.audioCount) 首",
                                 caption: "\(cache.usage.formattedTotal) / \(cache.maxCacheLimit.label)"
                             ) {
-                                settings.showToast("可在「设置」自由调整上限与清理缓存")
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 20)
-
-                    // 4. 热门艺人快速入口
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("热门艺人")
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(MolanPalette.ink)
-
-                        let artists = ["周杰伦", "王俊凯", "陈奕迅", "林俊杰", "邓紫棋", "毛不易", "陶喆", "方大同"]
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 10)], spacing: 10) {
-                            ForEach(artists, id: \.self) { name in
-                                Button {
-                                    MolanPalette.hapticLight()
-                                    onQuickSearch(name)
-                                } label: {
-                                    Text(name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(MolanPalette.ink)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 11)
-                                        .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
+                                settings.showToast("可在「设置」调整上限与一键清理缓存")
                             }
                         }
                     }
@@ -215,6 +168,23 @@ struct HomeView: View {
             .background(MolanPalette.cream.ignoresSafeArea())
             .navigationTitle("主页")
             .navigationBarTitleDisplayMode(.large)
+            .refreshable {
+                await loadPlaylists(force: true)
+            }
+            .task {
+                if featuredPlaylists.isEmpty {
+                    await loadPlaylists(force: false)
+                }
+            }
+        }
+    }
+
+    private func loadPlaylists(force: Bool) async {
+        isLoading = true
+        let list = await PlaylistService.shared.fetchRecommended(platform: nil, forceRefresh: force)
+        await MainActor.run {
+            self.featuredPlaylists = list
+            self.isLoading = false
         }
     }
 

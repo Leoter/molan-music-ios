@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// 仿 Apple Music「搜索」页
-/// - 系统原生 `.searchable` 导航栏搜索框 + 平台胶囊筛选
-/// - 未搜索时展示 Apple Music 标志性 2 列彩色渐变分类卡片墙
-/// - 搜索结果采用 Apple Music 精致紧凑单行排版（48×48 圆角封面 + 细分割线 + ••• 操作菜单）
+/// - 彻底移除写死的「浏览类别」假卡片，未搜索时直接展示各平台实时「首页推荐歌单」双列大封面墙
+/// - 保留顶部平台切换胶囊（全部 / QQ / 网易云 / 酷我 / 酷狗 / 咪咕），搜歌与刷推荐歌单均实时切换
 struct DiscoverView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var downloads: DownloadStore
@@ -17,23 +16,8 @@ struct DiscoverView: View {
     @State private var hasSearched = false
     @State private var qualitySheetSong: SongItem?
 
-    private struct BrowseCategory: Identifiable {
-        let id = UUID()
-        let title: String
-        let keyword: String
-        let colors: [Color]
-    }
-
-    private let browseCategories: [BrowseCategory] = [
-        BrowseCategory(title: "华语流行", keyword: "周杰伦", colors: [Color(red: 0.98, green: 0.22, blue: 0.34), Color(red: 0.80, green: 0.10, blue: 0.25)]),
-        BrowseCategory(title: "青春热歌", keyword: "王俊凯 那页夏天", colors: [Color(red: 0.16, green: 0.52, blue: 0.98), Color(red: 0.10, green: 0.30, blue: 0.72)]),
-        BrowseCategory(title: "粤语经典", keyword: "陈奕迅", colors: [Color(red: 0.95, green: 0.48, blue: 0.14), Color(red: 0.75, green: 0.22, blue: 0.12)]),
-        BrowseCategory(title: "R&B 灵魂", keyword: "陶喆", colors: [Color(red: 0.52, green: 0.24, blue: 0.90), Color(red: 0.30, green: 0.12, blue: 0.62)]),
-        BrowseCategory(title: "实力女声", keyword: "邓紫棋", colors: [Color(red: 0.92, green: 0.20, blue: 0.58), Color(red: 0.58, green: 0.10, blue: 0.42)]),
-        BrowseCategory(title: "治愈民谣", keyword: "毛不易", colors: [Color(red: 0.14, green: 0.66, blue: 0.52), Color(red: 0.08, green: 0.40, blue: 0.36)]),
-        BrowseCategory(title: "乐团现场", keyword: "告五人", colors: [Color(red: 0.22, green: 0.32, blue: 0.56), Color(red: 0.12, green: 0.16, blue: 0.30)]),
-        BrowseCategory(title: "欧美金曲", keyword: "Taylor Swift", colors: [Color(red: 0.82, green: 0.32, blue: 0.26), Color(red: 0.48, green: 0.14, blue: 0.18)])
-    ]
+    @State private var playlists: [RecommendedPlaylist] = []
+    @State private var isLoadingPlaylists = false
 
     var body: some View {
         NavigationStack {
@@ -42,7 +26,7 @@ struct DiscoverView: View {
                     platformFilterRow
 
                     if !hasSearched && results.isEmpty {
-                        browseCategoriesGrid
+                        recommendedPlaylistsGrid
                     } else if isSearching {
                         HStack(spacing: 12) {
                             ProgressView().tint(MolanPalette.accent)
@@ -60,7 +44,7 @@ struct DiscoverView: View {
                             Text("无搜索结果")
                                 .font(.headline)
                                 .foregroundStyle(MolanPalette.ink)
-                            Text("请尝试更换关键词或切换上方音乐平台。")
+                            Text("请尝试更换关键词或切换上方平台。")
                                 .font(.subheadline)
                                 .foregroundStyle(MolanPalette.muted)
                         }
@@ -77,21 +61,34 @@ struct DiscoverView: View {
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.large)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "艺人、歌曲、专辑以及更多")
+            .refreshable {
+                if hasSearched {
+                    triggerSearch()
+                } else {
+                    await loadRecommendedPlaylists(force: true)
+                }
+            }
             .onSubmit(of: .search) {
                 triggerSearch()
+            }
+            .onAppear {
+                let trimmed = externalQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    query = trimmed
+                    externalQuery = ""
+                    triggerSearch()
+                } else if playlists.isEmpty {
+                    Task { await loadRecommendedPlaylists(force: false) }
+                }
             }
             .onChange(of: query) { newValue in
                 if newValue.isEmpty {
                     results = []
                     hasSearched = false
+                    if playlists.isEmpty {
+                        Task { await loadRecommendedPlaylists(force: false) }
+                    }
                 }
-            }
-            .onAppear {
-                let trimmed = externalQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                query = trimmed
-                externalQuery = ""
-                triggerSearch()
             }
             .onChange(of: externalQuery) { incoming in
                 let trimmed = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,12 +122,20 @@ struct DiscoverView: View {
             HStack(spacing: 8) {
                 MolanChipButton(title: "全部", selected: selectedPlatform == nil) {
                     selectedPlatform = nil
-                    if hasSearched { triggerSearch() }
+                    if hasSearched {
+                        triggerSearch()
+                    } else {
+                        Task { await loadRecommendedPlaylists(force: false) }
+                    }
                 }
                 ForEach(MusicPlatform.searchablePlatforms) { p in
                     MolanChipButton(title: p.displayName, selected: selectedPlatform == p) {
                         selectedPlatform = p
-                        if hasSearched { triggerSearch() }
+                        if hasSearched {
+                            triggerSearch()
+                        } else {
+                            Task { await loadRecommendedPlaylists(force: false) }
+                        }
                     }
                 }
             }
@@ -138,34 +143,64 @@ struct DiscoverView: View {
         }
     }
 
-    private var browseCategoriesGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("浏览类别")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(MolanPalette.ink)
-                .padding(.horizontal, 20)
+    // MARK: - 真实各平台首页推荐歌单双列封面墙（替代写死的浏览类别）
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(browseCategories) { cat in
-                    Button {
-                        MolanPalette.hapticLight()
-                        query = cat.keyword
-                        triggerSearch()
-                    } label: {
-                        ZStack(alignment: .bottomLeading) {
-                            LinearGradient(colors: cat.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                            Text(cat.title)
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(14)
-                        }
-                        .frame(height: 98)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+    private var recommendedPlaylistsGrid: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(selectedPlatform == nil ? "各平台推荐歌单" : "\(selectedPlatform!.displayName)推荐歌单")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(MolanPalette.ink)
+                Spacer()
+                if isLoadingPlaylists {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                        .tint(MolanPalette.accent)
                 }
             }
             .padding(.horizontal, 20)
+
+            if isLoadingPlaylists && playlists.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView().tint(MolanPalette.accent)
+                    Text("正在拉取各平台实时推荐歌单…")
+                        .font(.caption)
+                        .foregroundStyle(MolanPalette.muted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+            } else if playlists.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "music.note.list")
+                        .font(.largeTitle)
+                        .foregroundStyle(MolanPalette.muted)
+                    Text(selectedPlatform == .mg ? "咪咕暂未开放免登录推荐歌单" : "暂未获取到推荐歌单")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(MolanPalette.ink)
+                    Text("你可以切到「全部」/ QQ / 网易云 / 酷我 / 酷狗，或直接在上方输入歌名搜索。")
+                        .font(.caption)
+                        .foregroundStyle(MolanPalette.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 44)
+                .padding(.horizontal, 28)
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)],
+                    spacing: 20
+                ) {
+                    ForEach(playlists) { pl in
+                        NavigationLink {
+                            PlaylistDetailView(playlist: pl)
+                        } label: {
+                            PlaylistGridCard(playlist: pl)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
         }
     }
 
@@ -213,6 +248,18 @@ struct DiscoverView: View {
                     Divider()
                         .padding(.leading, 80)
                 }
+            }
+        }
+    }
+
+    private func loadRecommendedPlaylists(force: Bool) async {
+        let target = selectedPlatform
+        isLoadingPlaylists = true
+        let list = await PlaylistService.shared.fetchRecommended(platform: target, forceRefresh: force)
+        await MainActor.run {
+            if self.selectedPlatform == target {
+                self.playlists = list
+                self.isLoadingPlaylists = false
             }
         }
     }

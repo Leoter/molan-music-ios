@@ -125,6 +125,31 @@ enum AudioQuality: String, CaseIterable, Identifiable, Codable, Hashable {
     }
 }
 
+/// 各平台真实首页推荐歌单
+struct RecommendedPlaylist: Identifiable, Codable, Hashable {
+    let playlistId: String
+    let platform: MusicPlatform
+    let title: String
+    let creator: String
+    let coverURL: String?
+    let playCount: Int64
+    let trackCount: Int
+    var summary: String = ""
+
+    var id: String { "\(platform.rawValue)-\(playlistId)" }
+
+    var formattedPlayCount: String {
+        if playCount >= 100_000_000 {
+            return String(format: "%.1f亿", Double(playCount) / 100_000_000.0)
+        } else if playCount >= 10_000 {
+            return String(format: "%.1f万", Double(playCount) / 10_000.0)
+        } else if playCount > 0 {
+            return "\(playCount)"
+        }
+        return ""
+    }
+}
+
 /// 统一歌曲实体
 struct SongItem: Identifiable, Codable, Hashable {
     /// 平台内唯一 ID（QQ: songmid, 网易: songId, 酷我: rid, 酷狗: hash, 咪咕: copyrightId/songId）

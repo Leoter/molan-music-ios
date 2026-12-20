@@ -29,7 +29,9 @@ final class AudioPlayerManager: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
+    private var timeControlObservation: NSKeyValueObservation?
     private var playTask: Task<Void, Never>?
+    private var wasPlayingBeforeInterruption = false
 
     private let favoritesFile = DownloadPaths.appSupportDirectory.appendingPathComponent("favorites.json")
     private let recentsFile = DownloadPaths.appSupportDirectory.appendingPathComponent("recents.json")
@@ -37,6 +39,7 @@ final class AudioPlayerManager: ObservableObject {
     private init() {
         loadLibraryState()
         configureAudioSession()
+        configureAudioSessionObservers()
         configureRemoteCommands()
     }
 
@@ -56,10 +59,14 @@ final class AudioPlayerManager: ObservableObject {
             if let song = currentSong { startPlayback(song: song) }
             return
         }
-        if isPlaying {
+        // 以底层 AVPlayer 真实状态为准，避免被其他 App 抢占焦点后状态错位需点两次
+        let actuallyPlaying = (player.timeControlStatus != .paused) && isPlaying
+        if actuallyPlaying {
             player.pause()
             isPlaying = false
+            wasPlayingBeforeInterruption = false
         } else {
+            configureAudioSession()
             player.play()
             isPlaying = true
         }
@@ -291,6 +298,29 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
+        timeControlObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.player === observed else { return }
+                switch observed.timeControlStatus {
+                case .paused:
+                    if self.isPlaying {
+                        self.isPlaying = false
+                        self.updateNowPlayingInfo()
+                    }
+                case .playing:
+                    self.isLoading = false
+                    if !self.isPlaying {
+                        self.isPlaying = true
+                        self.updateNowPlayingInfo()
+                    }
+                case .waitingToPlayAtSpecifiedRate:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
         timeObserver = newPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.35, preferredTimescale: 600),
             queue: .main
@@ -332,6 +362,8 @@ final class AudioPlayerManager: ObservableObject {
         }
         statusObservation?.invalidate()
         statusObservation = nil
+        timeControlObservation?.invalidate()
+        timeControlObservation = nil
         player?.pause()
         streamProxy?.invalidate()
         streamProxy = nil
@@ -352,6 +384,70 @@ final class AudioPlayerManager: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
+    }
+
+    /// 监听系统音频焦点中断（来电 / 微信语音 / 短视频抢占音频）与输出设备切换（拔耳机 / 蓝牙断开）
+    private func configureAudioSessionObservers() {
+        let nc = NotificationCenter.default
+
+        nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let info = note.userInfo,
+                      let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+
+                switch type {
+                case .began:
+                    // 音频被其他 App 或来电占用 -> 立刻同步暂停并更新按钮/锁屏状态
+                    self.wasPlayingBeforeInterruption = self.isPlaying || (self.player?.timeControlStatus != .paused)
+                    self.player?.pause()
+                    self.isPlaying = false
+                    self.updateNowPlayingInfo()
+                    PlaybackLogStore.shared.log("[AudioSession] 音频被占用，已自动暂停")
+
+                case .ended:
+                    let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+                    let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
+                    if opts.contains(.shouldResume) && self.wasPlayingBeforeInterruption {
+                        self.configureAudioSession()
+                        self.player?.play()
+                        self.isPlaying = true
+                        self.updateNowPlayingInfo()
+                        PlaybackLogStore.shared.log("[AudioSession] 中断结束，已自动恢复播放")
+                    }
+                    self.wasPlayingBeforeInterruption = false
+
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let info = note.userInfo,
+                      let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
+                if reason == .oldDeviceUnavailable {
+                    // 耳机拔出 / 蓝牙断开 -> 自动暂停（与 Apple Music 一致）
+                    self.player?.pause()
+                    self.isPlaying = false
+                    self.wasPlayingBeforeInterruption = false
+                    self.updateNowPlayingInfo()
+                    PlaybackLogStore.shared.log("[AudioSession] 音频设备断开，已自动暂停")
+                }
+            }
+        }
     }
 
     private func configureRemoteCommands() {
