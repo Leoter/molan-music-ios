@@ -1,312 +1,405 @@
 import SwiftUI
 
+/// 仿 Apple Music「资料库」页
+/// - 顶部标志性红图标分类导航（已下载 / 喜爱的歌曲 / 最近播放）
+/// - 下方经典 2 列「最近添加」大封面方格墙
 struct LibraryView: View {
-    enum Segment: String, CaseIterable, Identifiable {
-        case downloads = "已下载"
-        case favorites = "我的收藏"
-        case recents = "最近播放"
-        var id: String { rawValue }
-    }
-
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var downloads: DownloadStore
     @EnvironmentObject private var settings: AppSettingsStore
 
-    @State private var segment: Segment = .downloads
-    @State private var shareFileURL: URL?
+    private var recentAddedSongs: [SongItem] {
+        var seen = Set<String>()
+        var combined: [SongItem] = []
+        for s in downloads.tracks.map(\.song) + player.favorites + player.recents {
+            if seen.insert(s.id).inserted {
+                combined.append(s)
+            }
+        }
+        return combined
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    MolanHeading(
-                        eyebrow: "MOLAN / LIBRARY",
-                        title: "我的曲库",
-                        subtitle: "离线音乐、收藏和最近听过的歌。"
-                    )
-
-                    segmentPicker
-
-                    switch segment {
-                    case .downloads:
-                        downloadsSection
-                    case .favorites:
-                        favoritesSection
-                    case .recents:
-                        recentsSection
-                    }
-                }
-                .padding(.horizontal, 22)
-                .padding(.bottom, player.currentSong == nil ? 28 : 104)
-            }
-            .background(MolanPalette.cream.ignoresSafeArea())
-            .navigationBarHidden(true)
-            .sheet(isPresented: Binding(
-                get: { shareFileURL != nil },
-                set: { if !$0 { shareFileURL = nil } }
-            )) {
-                if let url = shareFileURL {
-                    ActivityShareSheet(items: [url])
-                }
-            }
-        }
-    }
-
-    private var segmentPicker: some View {
-        HStack(spacing: 8) {
-            ForEach(Segment.allCases) { item in
-                MolanChipButton(title: item.rawValue, selected: segment == item) {
-                    segment = item
-                }
-            }
-            Spacer()
-        }
-    }
-
-    // MARK: - 已下载离线曲库
-
-    private var downloadsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 正在下载中的任务
-            if !downloads.activeTasks.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("正在下载 · \(downloads.activeTasks.count)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(MolanPalette.muted)
-                    ForEach(downloads.activeTasks) { task in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(task.song.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(MolanPalette.ink)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(Int(task.progress * 100))%")
-                                    .font(.caption.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(MolanPalette.green)
-                            }
-                            ProgressView(value: task.progress, total: 1)
-                                .tint(MolanPalette.green)
-                            Text(task.statusText)
-                                .font(.caption2)
-                                .foregroundStyle(MolanPalette.muted)
+                VStack(alignment: .leading, spacing: 24) {
+                    // 1. 经典 Apple Music 资料库分类行
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            DownloadedTracksPage()
+                        } label: {
+                            libraryCategoryRow(
+                                icon: "arrow.down.circle",
+                                title: "已下载",
+                                count: downloads.tracks.count
+                            )
                         }
-                        .molanCard(cornerRadius: 18, padding: 14)
-                    }
-                }
-            }
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 56)
 
-            // 离线曲库概览卡
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("离线已存 \(downloads.tracks.count) 首")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(MolanPalette.ink)
-                        Text("占用 \(downloads.formattedTotalSize) · 可在系统「文件」App 直接导出")
-                            .font(.caption)
-                            .foregroundStyle(MolanPalette.muted)
-                    }
-                    Spacer()
-                }
-
-                if !downloads.tracks.isEmpty {
-                    Button {
-                        MolanPalette.hapticLight()
-                        let list = downloads.tracks.map(\.song)
-                        if let first = list.first {
-                            player.play(song: first, inList: list)
+                        NavigationLink {
+                            SimpleSongListPage(title: "喜爱的歌曲", songs: player.favorites, emptyTip: "播放时点击红心，喜爱的歌曲会收集在这里。")
+                        } label: {
+                            libraryCategoryRow(
+                                icon: "heart",
+                                title: "喜爱的歌曲",
+                                count: player.favorites.count
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "play.fill")
-                            Text("播放全部离线音乐")
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 56)
+
+                        NavigationLink {
+                            SimpleSongListPage(title: "最近播放", songs: player.recents, emptyTip: "去搜索并播放一首歌，听过的会自动缓存在本地。")
+                        } label: {
+                            libraryCategoryRow(
+                                icon: "clock",
+                                title: "最近播放",
+                                count: player.recents.count
+                            )
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 20)
                     }
-                    .buttonStyle(MolanPrimaryButtonStyle())
-                }
-            }
-            .molanHeroCard()
 
-            if downloads.tracks.isEmpty {
-                emptyBox(
-                    icon: "arrow.down.circle",
-                    title: "还没有离线歌曲",
-                    subtitle: "在「发现」搜一首歌，点击右侧下载按钮即可永久保存到本地。"
-                )
-            } else {
-                LazyVStack(spacing: 10) {
-                    ForEach(downloads.tracks) { track in
-                        HStack(spacing: 13) {
-                            CachedArtworkView(urlString: track.song.coverURL, size: 50, cornerRadius: 13)
-
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(track.song.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(player.currentSong?.id == track.song.id ? MolanPalette.green : MolanPalette.ink)
-                                    .lineLimit(1)
-
-                                HStack(spacing: 6) {
-                                    Text(track.quality.shortBadge)
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(MolanPalette.green)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(MolanPalette.mint, in: Capsule())
-                                    Text("\(track.song.artist) · \(track.formattedSize)")
-                                        .font(.caption)
+                    // 2. 正在下载任务实时卡片
+                    if !downloads.activeTasks.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("正在下载")
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(MolanPalette.ink)
+                            ForEach(downloads.activeTasks) { task in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(task.song.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(Int(task.progress * 100))%")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(MolanPalette.accent)
+                                    }
+                                    ProgressView(value: task.progress, total: 1)
+                                        .tint(MolanPalette.accent)
+                                    Text(task.statusText)
+                                        .font(.caption2)
                                         .foregroundStyle(MolanPalette.muted)
-                                        .lineLimit(1)
+                                }
+                                .molanCard(cornerRadius: 12, padding: 12)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+
+                    // 3. 经典 Apple Music 2 列「最近添加」封面方格墙
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("最近添加")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(MolanPalette.ink)
+                            .padding(.horizontal, 20)
+
+                        if recentAddedSongs.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "music.note.house")
+                                    .font(.system(size: 40))
+                                    .foregroundStyle(MolanPalette.accent)
+                                Text("资料库还是空的")
+                                    .font(.headline)
+                                    .foregroundStyle(MolanPalette.ink)
+                                Text("去「搜索」找喜欢的歌播放、喜爱或下载，封面会出现在这里。")
+                                    .font(.subheadline)
+                                    .foregroundStyle(MolanPalette.muted)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 44)
+                            .padding(.horizontal, 28)
+                        } else {
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)],
+                                spacing: 18
+                            ) {
+                                ForEach(recentAddedSongs.prefix(24)) { song in
+                                    Button {
+                                        MolanPalette.hapticLight()
+                                        player.play(song: song, inList: recentAddedSongs)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            GeometryReader { geo in
+                                                CachedArtworkView(urlString: song.coverURL, size: geo.size.width, cornerRadius: 10)
+                                                    .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+                                            }
+                                            .aspectRatio(1, contentMode: .fit)
+
+                                            Text(song.title)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(MolanPalette.ink)
+                                                .lineLimit(1)
+                                            Text(song.artist)
+                                                .font(.caption)
+                                                .foregroundStyle(MolanPalette.muted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-
-                            Spacer(minLength: 4)
-
-                            Button {
-                                MolanPalette.hapticLight()
-                                shareFileURL = track.localURL
-                            } label: {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(MolanPalette.green)
-                                    .frame(width: 34, height: 34)
-                                    .background(MolanPalette.sand.opacity(0.65), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            MolanPalette.hapticLight()
-                            player.play(song: track.song, inList: downloads.tracks.map(\.song))
-                        }
-                        .molanCard(cornerRadius: 20, padding: 13)
-                        .contextMenu {
-                            Button {
-                                shareFileURL = track.localURL
-                            } label: {
-                                Label("导出 / 分享音频文件", systemImage: "square.and.arrow.up")
-                            }
-                            Button(role: .destructive) {
-                                downloads.deleteTrack(track)
-                                settings.showToast("已删除离线文件")
-                            } label: {
-                                Label("删除离线文件", systemImage: "trash")
-                            }
+                            .padding(.horizontal, 20)
                         }
                     }
                 }
+                .padding(.top, 4)
+                .padding(.bottom, player.currentSong == nil ? 28 : 96)
             }
+            .background(MolanPalette.cream.ignoresSafeArea())
+            .navigationTitle("资料库")
+            .navigationBarTitleDisplayMode(.large)
         }
     }
 
-    // MARK: - 收藏列表
-
-    private var favoritesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if player.favorites.isEmpty {
-                emptyBox(
-                    icon: "heart",
-                    title: "还没有收藏的歌",
-                    subtitle: "播放时点一下爱心，喜欢的歌就会安静待在这里。"
-                )
-            } else {
-                HStack {
-                    Text("已收藏 · \(player.favorites.count)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(MolanPalette.muted)
-                    Spacer()
-                    Button {
-                        if let first = player.favorites.first {
-                            player.play(song: first, inList: player.favorites)
-                        }
-                    } label: {
-                        Label("全部播放", systemImage: "play.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(MolanPalette.green)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(MolanPalette.mint, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                LazyVStack(spacing: 10) {
-                    ForEach(player.favorites) { song in
-                        SongRowCard(
-                            song: song,
-                            isCurrent: player.currentSong?.id == song.id,
-                            isDownloaded: downloads.isDownloaded(song),
-                            isDownloading: downloads.isDownloading(song),
-                            onPlay: { player.play(song: song, inList: player.favorites) },
-                            onQuickDownload: { downloads.download(song: song) },
-                            onChooseQuality: { downloads.download(song: song) }
-                        )
-                    }
-                }
+    private func libraryCategoryRow(icon: String, title: String, count: Int) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(MolanPalette.accent)
+                .frame(width: 26)
+            Text(title)
+                .font(.title3)
+                .foregroundStyle(MolanPalette.ink)
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(MolanPalette.muted)
             }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(uiColor: .tertiaryLabel))
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
     }
+}
 
-    // MARK: - 最近播放
+// MARK: - 资料库二级页：已下载离线音乐
 
-    private var recentsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if player.recents.isEmpty {
-                emptyBox(
-                    icon: "clock",
-                    title: "最近还没有听歌记录",
-                    subtitle: "听过的歌会自动缓存，下次点开秒播不耗流量。"
-                )
-            } else {
-                HStack {
-                    Text("最近播放 · \(player.recents.count)")
-                        .font(.subheadline.weight(.semibold))
+private struct DownloadedTracksPage: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var downloads: DownloadStore
+    @EnvironmentObject private var settings: AppSettingsStore
+
+    @State private var shareFileURL: URL?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // Apple Music 经典「播放 / 随机播放」双按钮栏
+                if !downloads.tracks.isEmpty {
+                    HStack(spacing: 12) {
+                        actionPill(icon: "play.fill", title: "播放") {
+                            let list = downloads.tracks.map(\.song)
+                            if let first = list.first {
+                                player.repeatMode = .listLoop
+                                player.play(song: first, inList: list)
+                            }
+                        }
+                        actionPill(icon: "shuffle", title: "随机播放") {
+                            let list = downloads.tracks.map(\.song).shuffled()
+                            if let first = list.first {
+                                player.repeatMode = .shuffle
+                                player.play(song: first, inList: list)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                    Text("共 \(downloads.tracks.count) 首 · 占用 \(downloads.formattedTotalSize) · 可在系统「文件」App 直接导出")
+                        .font(.caption)
                         .foregroundStyle(MolanPalette.muted)
-                    Spacer()
-                    Button {
-                        player.clearRecents()
-                        settings.showToast("已清空最近播放记录")
-                    } label: {
-                        Text("清空记录")
-                            .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 20)
+                }
+
+                if downloads.tracks.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.largeTitle)
+                            .foregroundStyle(MolanPalette.accent)
+                        Text("暂无已下载歌曲")
+                            .font(.headline)
+                        Text("下载后的无损/MP3 文件支持完全离线播放与文件导出。")
+                            .font(.subheadline)
                             .foregroundStyle(MolanPalette.muted)
                     }
-                    .buttonStyle(.plain)
-                }
-
-                LazyVStack(spacing: 10) {
-                    ForEach(player.recents) { song in
-                        SongRowCard(
-                            song: song,
-                            isCurrent: player.currentSong?.id == song.id,
-                            isDownloaded: downloads.isDownloaded(song),
-                            isDownloading: downloads.isDownloading(song),
-                            onPlay: { player.play(song: song, inList: player.recents) },
-                            onQuickDownload: { downloads.download(song: song) },
-                            onChooseQuality: { downloads.download(song: song) }
-                        )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(downloads.tracks) { track in
+                            HStack(spacing: 12) {
+                                CachedArtworkView(urlString: track.song.coverURL, size: 48, cornerRadius: 8)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(track.song.title)
+                                        .font(.body)
+                                        .foregroundStyle(player.currentSong?.id == track.song.id ? MolanPalette.accent : MolanPalette.ink)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        LosslessBadgeView(label: track.quality.shortBadge)
+                                        Text("\(track.song.artist) · \(track.formattedSize)")
+                                            .font(.caption)
+                                            .foregroundStyle(MolanPalette.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                Menu {
+                                    Button {
+                                        shareFileURL = track.localURL
+                                    } label: {
+                                        Label("导出 / 分享音频文件", systemImage: "square.and.arrow.up")
+                                    }
+                                    Button(role: .destructive) {
+                                        downloads.deleteTrack(track)
+                                        settings.showToast("已删除离线文件")
+                                    } label: {
+                                        Label("从已下载移除", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(MolanPalette.muted)
+                                        .frame(width: 32, height: 32)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                MolanPalette.hapticLight()
+                                player.play(song: track.song, inList: downloads.tracks.map(\.song))
+                            }
+                            Divider().padding(.leading, 80)
+                        }
                     }
                 }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, player.currentSong == nil ? 28 : 96)
+        }
+        .background(MolanPalette.cream.ignoresSafeArea())
+        .navigationTitle("已下载")
+        .navigationBarTitleDisplayMode(.large)
+        .sheet(isPresented: Binding(
+            get: { shareFileURL != nil },
+            set: { if !$0 { shareFileURL = nil } }
+        )) {
+            if let url = shareFileURL {
+                ActivityShareSheet(items: [url])
             }
         }
     }
 
-    private func emptyBox(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.largeTitle)
-                .foregroundStyle(MolanPalette.green)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(MolanPalette.ink)
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(MolanPalette.muted)
-                .multilineTextAlignment(.center)
+    private func actionPill(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            MolanPalette.hapticLight()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(MolanPalette.accent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .frame(maxWidth: .infinity)
-        .molanCard(padding: 28)
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 资料库二级页：喜爱的歌曲 / 最近播放
+
+private struct SimpleSongListPage: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var downloads: DownloadStore
+
+    let title: String
+    let songs: [SongItem]
+    let emptyTip: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !songs.isEmpty {
+                    HStack(spacing: 12) {
+                        Button {
+                            MolanPalette.hapticLight()
+                            if let first = songs.first {
+                                player.repeatMode = .listLoop
+                                player.play(song: first, inList: songs)
+                            }
+                        } label: {
+                            Label("播放", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MolanPalette.accent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            MolanPalette.hapticLight()
+                            let shuffled = songs.shuffled()
+                            if let first = shuffled.first {
+                                player.repeatMode = .shuffle
+                                player.play(song: first, inList: shuffled)
+                            }
+                        } label: {
+                            Label("随机播放", systemImage: "shuffle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MolanPalette.accent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 20)
+                }
+
+                if songs.isEmpty {
+                    Text(emptyTip)
+                        .font(.subheadline)
+                        .foregroundStyle(MolanPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
+                        .padding(.horizontal, 28)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(songs) { song in
+                            AppleMusicSongRow(
+                                song: song,
+                                isCurrent: player.currentSong?.id == song.id,
+                                isDownloaded: downloads.isDownloaded(song),
+                                isDownloading: downloads.isDownloading(song),
+                                onPlay: {
+                                    MolanPalette.hapticLight()
+                                    player.play(song: song, inList: songs)
+                                },
+                                onQuickDownload: { downloads.download(song: song) },
+                                onChooseQuality: { downloads.download(song: song) }
+                            )
+                            Divider().padding(.leading, 80)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, player.currentSong == nil ? 28 : 96)
+        }
+        .background(MolanPalette.cream.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
     }
 }
 

@@ -14,66 +14,78 @@ struct MolanMusicApp: App {
                 .environmentObject(downloads)
                 .environmentObject(settings)
                 .environmentObject(cache)
-                .tint(MolanPalette.green)
+                .tint(MolanPalette.accent)
                 .preferredColorScheme(settings.preferredColorScheme)
         }
     }
 }
 
+/// 仿 Apple Music 经典 4 标签容器（主页 / 资料库 / 搜索 / 设置）+ 悬浮毛玻璃迷你条
 struct RootContainerView: View {
     enum TabItem: Hashable {
-        case discover
+        case home
         case library
+        case search
         case settings
     }
 
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var settings: AppSettingsStore
 
-    @State private var selectedTab: TabItem = .discover
+    @State private var selectedTab: TabItem = .home
+    @State private var pendingSearchQuery = ""
     @State private var showFullPlayer = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
-                DiscoverView()
-                    .tabItem {
-                        Label("发现", systemImage: "waveform")
-                    }
-                    .tag(TabItem.discover)
+                HomeView { keyword in
+                    pendingSearchQuery = keyword
+                    selectedTab = .search
+                }
+                .tabItem {
+                    Label("主页", systemImage: "house.fill")
+                }
+                .tag(TabItem.home)
 
                 LibraryView()
                     .tabItem {
-                        Label("曲库", systemImage: "music.note.list")
+                        Label("资料库", systemImage: "music.note.house.fill")
                     }
                     .tag(TabItem.library)
 
+                DiscoverView(externalQuery: $pendingSearchQuery)
+                    .tabItem {
+                        Label("搜索", systemImage: "magnifyingglass")
+                    }
+                    .tag(TabItem.search)
+
                 SettingsView()
                     .tabItem {
-                        Label("设置", systemImage: "slider.horizontal.3")
+                        Label("设置", systemImage: "gearshape.fill")
                     }
                     .tag(TabItem.settings)
             }
 
-            // 悬浮于原生 TabBar 上方的家族式迷你播放条
+            // 仿 Apple Music 悬浮毛玻璃迷你播放条
             if player.currentSong != nil {
                 MiniPlayerBar {
                     showFullPlayer = true
                 }
-                .padding(.bottom, 54)
+                .padding(.bottom, 52)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            // 全局轻量化 Toast 提示
+            // 全局轻量化毛玻璃 Toast 提示
             if let toast = settings.toastMessage {
                 Text(toast)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(MolanPalette.onGreen)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(MolanPalette.green, in: Capsule())
-                    .shadow(color: Color.black.opacity(0.16), radius: 10, y: 4)
-                    .padding(.bottom, player.currentSong == nil ? 70 : 126)
+                    .background(MolanPalette.accent, in: Capsule())
+                    .shadow(color: .black.opacity(0.20), radius: 10, y: 4)
+                    .padding(.bottom, player.currentSong == nil ? 72 : 124)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     .allowsHitTesting(false)
             }
@@ -83,7 +95,6 @@ struct RootContainerView: View {
             PlayerSheetView()
                 .environmentObject(player)
                 .environmentObject(DownloadStore.shared)
-                .preferredColorScheme(settings.preferredColorScheme)
         }
     }
 }

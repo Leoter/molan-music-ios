@@ -1,50 +1,105 @@
 import SwiftUI
 
+/// 仿 Apple Music「搜索」页
+/// - 系统原生 `.searchable` 导航栏搜索框 + 平台胶囊筛选
+/// - 未搜索时展示 Apple Music 标志性 2 列彩色渐变分类卡片墙
+/// - 搜索结果采用 Apple Music 精致紧凑单行排版（48×48 圆角封面 + 细分割线 + ••• 操作菜单）
 struct DiscoverView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var downloads: DownloadStore
     @EnvironmentObject private var settings: AppSettingsStore
-    @EnvironmentObject private var cache: MediaCacheManager
 
+    @Binding var externalQuery: String
     @State private var query = ""
     @State private var selectedPlatform: MusicPlatform? = nil
     @State private var results: [SongItem] = []
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var qualitySheetSong: SongItem?
-    @FocusState private var searchFocused: Bool
 
-    private let hotKeywords = ["周杰伦", "陈奕迅", "林俊杰", "邓紫棋", "毛不易", "陶喆", "告五人", "方大同"]
+    private struct BrowseCategory: Identifiable {
+        let id = UUID()
+        let title: String
+        let keyword: String
+        let colors: [Color]
+    }
+
+    private let browseCategories: [BrowseCategory] = [
+        BrowseCategory(title: "华语流行", keyword: "周杰伦", colors: [Color(red: 0.98, green: 0.22, blue: 0.34), Color(red: 0.80, green: 0.10, blue: 0.25)]),
+        BrowseCategory(title: "青春热歌", keyword: "王俊凯 那页夏天", colors: [Color(red: 0.16, green: 0.52, blue: 0.98), Color(red: 0.10, green: 0.30, blue: 0.72)]),
+        BrowseCategory(title: "粤语经典", keyword: "陈奕迅", colors: [Color(red: 0.95, green: 0.48, blue: 0.14), Color(red: 0.75, green: 0.22, blue: 0.12)]),
+        BrowseCategory(title: "R&B 灵魂", keyword: "陶喆", colors: [Color(red: 0.52, green: 0.24, blue: 0.90), Color(red: 0.30, green: 0.12, blue: 0.62)]),
+        BrowseCategory(title: "实力女声", keyword: "邓紫棋", colors: [Color(red: 0.92, green: 0.20, blue: 0.58), Color(red: 0.58, green: 0.10, blue: 0.42)]),
+        BrowseCategory(title: "治愈民谣", keyword: "毛不易", colors: [Color(red: 0.14, green: 0.66, blue: 0.52), Color(red: 0.08, green: 0.40, blue: 0.36)]),
+        BrowseCategory(title: "乐团现场", keyword: "告五人", colors: [Color(red: 0.22, green: 0.32, blue: 0.56), Color(red: 0.12, green: 0.16, blue: 0.30)]),
+        BrowseCategory(title: "欧美金曲", keyword: "Taylor Swift", colors: [Color(red: 0.82, green: 0.32, blue: 0.26), Color(red: 0.48, green: 0.14, blue: 0.18)])
+    ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    MolanHeading(
-                        eyebrow: "MOLAN / LITE",
-                        title: "墨澜音乐",
-                        subtitle: "多平台聚合，点开即听。"
-                    )
-
-                    searchBar
+                VStack(alignment: .leading, spacing: 16) {
                     platformFilterRow
 
                     if !hasSearched && results.isEmpty {
-                        statusHeroCard
-                        quickKeywordsSection
+                        browseCategoriesGrid
                     } else if isSearching {
-                        loadingCard
+                        HStack(spacing: 12) {
+                            ProgressView().tint(MolanPalette.accent)
+                            Text("正在搜索 \(selectedPlatform?.displayName ?? "全平台")…")
+                                .font(.subheadline)
+                                .foregroundStyle(MolanPalette.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
                     } else if results.isEmpty {
-                        emptyResultCard
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.largeTitle)
+                                .foregroundStyle(MolanPalette.muted)
+                            Text("无搜索结果")
+                                .font(.headline)
+                                .foregroundStyle(MolanPalette.ink)
+                            Text("请尝试更换关键词或切换上方音乐平台。")
+                                .font(.subheadline)
+                                .foregroundStyle(MolanPalette.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 54)
                     } else {
-                        resultsSection
+                        resultsListView
                     }
                 }
-                .padding(.horizontal, 22)
-                .padding(.bottom, player.currentSong == nil ? 28 : 104)
+                .padding(.top, 4)
+                .padding(.bottom, player.currentSong == nil ? 28 : 96)
             }
             .background(MolanPalette.cream.ignoresSafeArea())
-            .navigationBarHidden(true)
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "艺人、歌曲、专辑以及更多")
+            .onSubmit(of: .search) {
+                triggerSearch()
+            }
+            .onChange(of: query) { newValue in
+                if newValue.isEmpty {
+                    results = []
+                    hasSearched = false
+                }
+            }
+            .onAppear {
+                let trimmed = externalQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                query = trimmed
+                externalQuery = ""
+                triggerSearch()
+            }
+            .onChange(of: externalQuery) { incoming in
+                let trimmed = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                query = trimmed
+                externalQuery = ""
+                triggerSearch()
+            }
             .confirmationDialog(
                 qualitySheetSong.map { "下载「\($0.title)」" } ?? "选择下载音质",
                 isPresented: Binding(
@@ -65,61 +120,10 @@ struct DiscoverView: View {
         }
     }
 
-    // MARK: - 搜索栏（暖沙大圆角，交互一步直达）
-
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(MolanPalette.green)
-
-            TextField("搜歌名、歌手或专辑…", text: $query)
-                .font(.body)
-                .foregroundStyle(MolanPalette.ink)
-                .submitLabel(.search)
-                .focused($searchFocused)
-                .onSubmit { triggerSearch() }
-
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    results = []
-                    hasSearched = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(MolanPalette.muted)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                triggerSearch()
-            } label: {
-                Text("搜索")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(MolanPalette.onGreen)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(MolanPalette.green, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(MolanPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(MolanPalette.border, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 平台筛选胶囊
-
     private var platformFilterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                MolanChipButton(title: "全部聚合", icon: "sparkles", selected: selectedPlatform == nil) {
+                MolanChipButton(title: "全部", selected: selectedPlatform == nil) {
                     selectedPlatform = nil
                     if hasSearched { triggerSearch() }
                 }
@@ -130,136 +134,45 @@ struct DiscoverView: View {
                     }
                 }
             }
+            .padding(.horizontal, 20)
         }
     }
 
-    // MARK: - 家族式薄荷绿主视觉状态卡片
-
-    private var statusHeroCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("无需登录 · 纯净音源就绪")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(MolanPalette.ink)
-                    Text("首选 \(settings.playQuality.displayName)，播过的歌自动写入缓存秒开。")
-                        .font(.subheadline)
-                        .foregroundStyle(MolanPalette.muted)
-                }
-                Spacer(minLength: 10)
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 38))
-                    .foregroundStyle(MolanPalette.green)
-            }
-
-            HStack(spacing: 10) {
-                metricPill(
-                    title: "音频缓存",
-                    value: "\(cache.usage.audioCount) 首 · \(cache.usage.formattedAudio)"
-                )
-                metricPill(
-                    title: "已下载",
-                    value: "\(downloads.tracks.count) 首"
-                )
-                metricPill(
-                    title: "扩展脚本",
-                    value: "\(settings.customScripts.filter(\.isEnabled).count) 个"
-                )
-            }
-        }
-        .molanHeroCard()
-    }
-
-    private func metricPill(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(MolanPalette.muted)
-            Text(value)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(MolanPalette.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(MolanPalette.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    // MARK: - 快捷热词卡片
-
-    private var quickKeywordsSection: some View {
+    private var browseCategoriesGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("试试搜索")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(MolanPalette.muted)
+            Text("浏览类别")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(MolanPalette.ink)
+                .padding(.horizontal, 20)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
-                ForEach(hotKeywords, id: \.self) { word in
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(browseCategories) { cat in
                     Button {
                         MolanPalette.hapticLight()
-                        query = word
+                        query = cat.keyword
                         triggerSearch()
                     } label: {
-                        Text(word)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(MolanPalette.ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(MolanPalette.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .strokeBorder(MolanPalette.border, lineWidth: 1)
-                            )
+                        ZStack(alignment: .bottomLeading) {
+                            LinearGradient(colors: cat.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Text(cat.title)
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(14)
+                        }
+                        .frame(height: 98)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 20)
         }
     }
 
-    // MARK: - 加载与空态
-
-    private var loadingCard: some View {
-        HStack(spacing: 14) {
-            ProgressView()
-                .tint(MolanPalette.green)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("正在多平台搜歌…")
-                    .font(.headline)
-                    .foregroundStyle(MolanPalette.ink)
-                Text(selectedPlatform?.displayName ?? "QQ / 酷我 / 酷狗 / 咪咕 / 网易 并发检索")
-                    .font(.caption)
-                    .foregroundStyle(MolanPalette.muted)
-            }
-            Spacer()
-        }
-        .molanCard()
-    }
-
-    private var emptyResultCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "music.note.list")
-                .font(.largeTitle)
-                .foregroundStyle(MolanPalette.green)
-            Text("没有找到相关歌曲")
-                .font(.headline)
-                .foregroundStyle(MolanPalette.ink)
-            Text("试试换个关键词，或者切换到其他音乐平台。")
-                .font(.subheadline)
-                .foregroundStyle(MolanPalette.muted)
-        }
-        .frame(maxWidth: .infinity)
-        .molanCard(padding: 28)
-    }
-
-    // MARK: - 搜索结果列表
-
-    private var resultsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var resultsListView: some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("找到 \(results.count) 首")
+                Text("最佳结果 · \(results.count) 首")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(MolanPalette.muted)
                 Spacer()
@@ -271,17 +184,16 @@ struct DiscoverView: View {
                 } label: {
                     Label("播放全部", systemImage: "play.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(MolanPalette.green)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(MolanPalette.mint, in: Capsule())
+                        .foregroundStyle(MolanPalette.accent)
                 }
                 .buttonStyle(.plain)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
 
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 0) {
                 ForEach(results) { song in
-                    SongRowCard(
+                    AppleMusicSongRow(
                         song: song,
                         isCurrent: player.currentSong?.id == song.id,
                         isDownloaded: downloads.isDownloaded(song),
@@ -298,6 +210,8 @@ struct DiscoverView: View {
                             qualitySheetSong = song
                         }
                     )
+                    Divider()
+                        .padding(.leading, 80)
                 }
             }
         }
@@ -306,7 +220,6 @@ struct DiscoverView: View {
     private func triggerSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        searchFocused = false
         hasSearched = true
         isSearching = true
 
@@ -321,8 +234,8 @@ struct DiscoverView: View {
     }
 }
 
-/// 家族式歌曲单行圆角白卡（点击即播，一键下载，长按选音质/收藏/入队）
-struct SongRowCard: View {
+/// 仿 Apple Music 标志性紧凑单行歌曲列表项
+struct AppleMusicSongRow: View {
     @EnvironmentObject private var player: AudioPlayerManager
 
     let song: SongItem
@@ -334,25 +247,33 @@ struct SongRowCard: View {
     let onChooseQuality: () -> Void
 
     var body: some View {
-        HStack(spacing: 13) {
-            CachedArtworkView(urlString: song.coverURL, size: 50, cornerRadius: 13)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(song.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isCurrent ? MolanPalette.green : MolanPalette.ink)
-                        .lineLimit(1)
-                    if isCurrent {
-                        Image(systemName: "waveform")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(MolanPalette.green)
-                    }
+        HStack(spacing: 12) {
+            ZStack {
+                CachedArtworkView(urlString: song.coverURL, size: 48, cornerRadius: 8)
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.38))
+                        .frame(width: 48, height: 48)
+                    Image(systemName: "waveform")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
                 }
+            }
 
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.body)
+                    .foregroundStyle(isCurrent ? MolanPalette.accent : MolanPalette.ink)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
                     PlatformBadge(platform: song.platform)
-                    Text(song.album.isEmpty ? song.artist : "\(song.artist) · \(song.album)")
+                    if isDownloaded {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(MolanPalette.muted)
+                    }
+                    Text(song.album.isEmpty ? song.artist : "\(song.artist) — \(song.album)")
                         .font(.caption)
                         .foregroundStyle(MolanPalette.muted)
                         .lineLimit(1)
@@ -363,34 +284,38 @@ struct SongRowCard: View {
 
             if isDownloading {
                 ProgressView()
-                    .tint(MolanPalette.green)
-                    .frame(width: 34, height: 34)
+                    .tint(MolanPalette.accent)
+                    .frame(width: 30, height: 30)
             } else {
-                Button(action: onQuickDownload) {
-                    Image(systemName: isDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
-                        .font(.title3)
-                        .foregroundStyle(isDownloaded ? MolanPalette.green : MolanPalette.muted)
-                        .frame(width: 34, height: 34)
+                Menu {
+                    Button { onPlay() } label: {
+                        Label("立即播放", systemImage: "play")
+                    }
+                    Button { player.addToQueue(song) } label: {
+                        Label("添加到待播队列", systemImage: "text.badge.plus")
+                    }
+                    Button { player.toggleFavorite(song) } label: {
+                        Label(player.isFavorite(song) ? "取消喜爱" : "喜爱", systemImage: player.isFavorite(song) ? "heart.slash" : "heart")
+                    }
+                    Divider()
+                    Button { onQuickDownload() } label: {
+                        Label(isDownloaded ? "重新下载（默认音质）" : "下载到资料库", systemImage: "arrow.down.circle")
+                    }
+                    Button { onChooseQuality() } label: {
+                        Label("选择音质下载…", systemImage: "dial.high")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(MolanPalette.muted)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
         .onTapGesture(perform: onPlay)
-        .molanCard(cornerRadius: 20, padding: 13)
-        .contextMenu {
-            Button { onPlay() } label: {
-                Label("立即播放", systemImage: "play.fill")
-            }
-            Button { player.addToQueue(song) } label: {
-                Label("加入播放队列", systemImage: "text.badge.plus")
-            }
-            Button { player.toggleFavorite(song) } label: {
-                Label(player.isFavorite(song) ? "取消收藏" : "收藏歌曲", systemImage: player.isFavorite(song) ? "heart.slash" : "heart")
-            }
-            Button { onChooseQuality() } label: {
-                Label("选择音质下载…", systemImage: "arrow.down.circle")
-            }
-        }
     }
 }

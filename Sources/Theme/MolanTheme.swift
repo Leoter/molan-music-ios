@@ -1,65 +1,51 @@
 import SwiftUI
 import UIKit
 
-/// 家族式统一视觉语言：对齐 LiveContainer + SideStoreLite + Reloc 的
-/// 「暖纸白 · 薄荷浅绿 · 深松柏绿」双外观自适应色板。
+/// 仿 Apple Music 纯正 iOS 原生视觉体系
+/// - 主强调色：Apple Music 经典绯红 `#FA2D48`（暗色 `#FF375F`）
+/// - 画布/卡片：原生 iOS 语义系统色（浅色纯白 / 暗色 OLED 纯黑）+ 毛玻璃材质
+/// - 保留 `MolanPalette` 命名以保持全工程零破坏兼容
 enum MolanPalette {
     private static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
     }
 
-    /// 暖纸奶油白（浅色） / 深松柏夜色（暗色）
-    static let cream = dynamic(
-        light: UIColor(red: 0.980, green: 0.977, blue: 0.957, alpha: 1),
-        dark: UIColor(red: 0.080, green: 0.130, blue: 0.110, alpha: 1)
+    /// Apple Music 经典主色（绯红/玫瑰红）
+    static let accent = dynamic(
+        light: UIColor(red: 0.980, green: 0.176, blue: 0.282, alpha: 1), // #FA2D48
+        dark: UIColor(red: 1.000, green: 0.216, blue: 0.373, alpha: 1)   // #FF375F
     )
-    /// 悬浮圆角卡片底色
-    static let surface = dynamic(
-        light: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1),
-        dark: UIColor(red: 0.114, green: 0.178, blue: 0.150, alpha: 1)
-    )
-    /// 主墨绿文字
-    static let ink = dynamic(
-        light: UIColor(red: 0.140, green: 0.240, blue: 0.210, alpha: 1),
-        dark: UIColor(red: 0.945, green: 0.960, blue: 0.945, alpha: 1)
-    )
-    /// 深松柏主强调色（暗色模式下自动提亮为清透薄荷绿）
-    static let green = dynamic(
-        light: UIColor(red: 0.190, green: 0.360, blue: 0.290, alpha: 1),
-        dark: UIColor(red: 0.650, green: 0.860, blue: 0.740, alpha: 1)
-    )
-    /// 按钮文字色（始终在 green 背景上保持高对比度）
-    static let onGreen = dynamic(
-        light: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1),
-        dark: UIColor(red: 0.080, green: 0.150, blue: 0.120, alpha: 1)
-    )
-    /// 柔和灰绿副文案
-    static let muted = dynamic(
-        light: UIColor(red: 0.490, green: 0.560, blue: 0.490, alpha: 1),
-        dark: UIColor(red: 0.620, green: 0.710, blue: 0.660, alpha: 1)
-    )
-    /// 薄荷浅绿 Hero 主视觉卡片底色
-    static let mint = dynamic(
-        light: UIColor(red: 0.875, green: 0.934, blue: 0.890, alpha: 1),
-        dark: UIColor(red: 0.145, green: 0.245, blue: 0.200, alpha: 1)
-    )
-    /// 暖沙色次级胶囊 / 输入框底色
-    static let sand = dynamic(
-        light: UIColor(red: 0.934, green: 0.910, blue: 0.855, alpha: 1),
-        dark: UIColor(red: 0.160, green: 0.230, blue: 0.195, alpha: 1)
-    )
-    /// 极细卡片边框
-    static let border = dynamic(
-        light: UIColor(red: 0.190, green: 0.360, blue: 0.290, alpha: 0.08),
-        dark: UIColor(red: 0.750, green: 0.920, blue: 0.820, alpha: 0.10)
-    )
-    /// 柔和琥珀提示 / 警告色
-    static let amber = Color(red: 0.84, green: 0.54, blue: 0.18)
-    /// 柔和朱红错误 / 删除色
-    static let crimson = Color(red: 0.80, green: 0.27, blue: 0.27)
+    /// 兼容旧名 `green`，全局无缝切换为 Apple Music 绯红强调色
+    static let green = accent
+    static let onGreen = Color.white
 
-    static let heroGradient = LinearGradient(
-        colors: [mint, mint.opacity(0.84)],
+    /// 系统画布底色（浅色纯白 / 暗色 OLED 纯黑）
+    static let cream = Color(uiColor: .systemBackground)
+    /// 分组列表底色（设置页 insetGrouped）
+    static let groupedBackground = Color(uiColor: .systemGroupedBackground)
+    /// 卡片表面色
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    /// 次级胶囊/输入框填充色
+    static let sand = Color(uiColor: .tertiarySystemFill)
+    /// 轻绯红底色（对应 Apple Music 浅粉高亮胶囊/卡片）
+    static let mint = dynamic(
+        light: UIColor(red: 0.980, green: 0.176, blue: 0.282, alpha: 0.11),
+        dark: UIColor(red: 1.000, green: 0.216, blue: 0.373, alpha: 0.18)
+    )
+    /// 主文字与次级文字
+    static let ink = Color(uiColor: .label)
+    static let muted = Color(uiColor: .secondaryLabel)
+    /// 原生发丝分割线
+    static let border = Color(uiColor: .separator).opacity(0.45)
+
+    static let amber = Color(red: 1.0, green: 0.58, blue: 0.0)
+    static let crimson = Color(red: 0.98, green: 0.18, blue: 0.28)
+
+    static let appleRedGradient = LinearGradient(
+        colors: [
+            Color(red: 0.996, green: 0.361, blue: 0.447),
+            Color(red: 0.980, green: 0.137, blue: 0.231)
+        ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -81,87 +67,46 @@ enum MolanPalette {
     }
 }
 
-/// 家族式大标题页首（与 SideStoreLite LiteHeading 完全同构）
-struct MolanHeading<Trailing: View>: View {
-    let eyebrow: String
-    let title: String
-    let subtitle: String
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(eyebrow)
-                    .font(.caption2.weight(.bold))
-                    .tracking(1.4)
-                    .foregroundStyle(MolanPalette.muted)
-                Text(title)
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(MolanPalette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(MolanPalette.muted)
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 10)
-    }
-}
-
-extension MolanHeading where Trailing == EmptyView {
-    init(eyebrow: String = "MOLAN / LITE", title: String, subtitle: String) {
-        self.init(eyebrow: eyebrow, title: title, subtitle: subtitle) { EmptyView() }
-    }
-}
-
-/// 卡片修饰器（对齐 SideStoreLite 22/26 圆角呼吸感）
+/// 兼容旧卡片修饰器（升级为 Apple Music 原生柔和卡片）
 extension View {
-    func molanCard(cornerRadius: CGFloat = 22, padding: CGFloat = 16) -> some View {
+    func molanCard(cornerRadius: CGFloat = 14, padding: CGFloat = 14) -> some View {
+        self
+            .padding(padding)
+            .background(MolanPalette.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    func molanHeroCard(cornerRadius: CGFloat = 18, padding: CGFloat = 18) -> some View {
         self
             .padding(padding)
             .background(MolanPalette.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(MolanPalette.border, lineWidth: 1)
-            )
-    }
-
-    func molanHeroCard(cornerRadius: CGFloat = 26, padding: CGFloat = 22) -> some View {
-        self
-            .padding(padding)
-            .background(MolanPalette.heroGradient, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(MolanPalette.green.opacity(0.14), lineWidth: 1)
+                    .strokeBorder(MolanPalette.border, lineWidth: 0.5)
             )
     }
 }
 
-/// 家族式松柏绿主行动按钮
+/// Apple Music 风格主按钮（经典红胶囊/圆角按钮）
 struct MolanPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(MolanPalette.onGreen)
+            .foregroundStyle(Color.white)
             .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.vertical, 12)
             .background(
-                MolanPalette.green.opacity(configuration.isPressed ? 0.82 : 1),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                MolanPalette.accent.opacity(configuration.isPressed ? 0.78 : 1),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
-            .opacity(isEnabled ? 1 : 0.42)
+            .opacity(isEnabled ? 1 : 0.4)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
-/// 暖沙色次级胶囊标签按钮
+/// Apple Music 风格胶囊筛选标签
 struct MolanChipButton: View {
     let title: String
     var icon: String? = nil
@@ -173,19 +118,19 @@ struct MolanChipButton: View {
             MolanPalette.hapticLight()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                 }
                 Text(title)
                     .font(.caption.weight(.semibold))
             }
-            .foregroundStyle(selected ? MolanPalette.onGreen : MolanPalette.ink)
+            .foregroundStyle(selected ? Color.white : MolanPalette.ink)
             .padding(.horizontal, 13)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
             .background(
-                selected ? MolanPalette.green : MolanPalette.sand.opacity(0.75),
+                selected ? MolanPalette.accent : Color(uiColor: .secondarySystemFill),
                 in: Capsule()
             )
         }
@@ -193,57 +138,87 @@ struct MolanChipButton: View {
     }
 }
 
-/// 平台彩色微徽章（克制协调，不喧宾夺主）
+/// 精巧平台徽章
 struct PlatformBadge: View {
     let platform: MusicPlatform
 
     var body: some View {
         Text(platform.shortLabel)
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(MolanPalette.green)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(MolanPalette.mint, in: Capsule())
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(MolanPalette.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(MolanPalette.mint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 }
 
-/// 通用封面图组件（带平滑占位与缓存加载）
-struct ArtworkView: View {
-    let urlString: String?
-    var size: CGFloat = 52
-    var cornerRadius: CGFloat = 14
+/// Apple Music 标志性「无损 / Lossless」小徽标
+struct LosslessBadgeView: View {
+    let label: String
+    var lightOnDark: Bool = false
 
     var body: some View {
-        Group {
-            if let urlString, let url = URL(string: urlString), !urlString.isEmpty {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    default:
-                        placeholder
-                    }
-                }
-            } else {
-                placeholder
-            }
+        HStack(spacing: 4) {
+            Image(systemName: "waveform")
+                .font(.system(size: 9, weight: .bold))
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
         }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(MolanPalette.border, lineWidth: 0.8)
+        .foregroundStyle(lightOnDark ? Color.white.opacity(0.92) : MolanPalette.muted)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            lightOnDark ? Color.white.opacity(0.16) : Color(uiColor: .tertiarySystemFill),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
     }
+}
 
-    private var placeholder: some View {
-        ZStack {
-            MolanPalette.mint
-            Image(systemName: "waveform")
-                .font(.system(size: size * 0.36, weight: .semibold))
-                .foregroundStyle(MolanPalette.green)
+/// 从专辑封面实时提取主色调与辅色调（用于 Apple Music 沉浸式动态流体背景）
+extension UIImage {
+    func extractAmbientColors() -> (primary: Color, secondary: Color) {
+        let size = CGSize(width: 12, height: 12)
+        UIGraphicsBeginImageContextWithOptions(size, true, 1)
+        draw(in: CGRect(origin: .zero, size: size))
+        let thumb = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+
+        guard let cg = thumb?.cgImage,
+              let data = cg.dataProvider?.data,
+              let ptr = CFDataGetBytePtr(data) else {
+            return (Color(red: 0.34, green: 0.12, blue: 0.18), Color(red: 0.12, green: 0.10, blue: 0.16))
         }
+
+        let bpp = cg.bitsPerPixel / 8
+        let bpr = cg.bytesPerRow
+        var r1 = 0.0, g1 = 0.0, b1 = 0.0, c1 = 0.0
+        var r2 = 0.0, g2 = 0.0, b2 = 0.0, c2 = 0.0
+
+        for y in 0..<cg.height {
+            for x in 0..<cg.width {
+                let off = y * bpr + x * bpp
+                let r = Double(ptr[off]) / 255.0
+                let g = Double(ptr[off + 1]) / 255.0
+                let b = Double(ptr[off + 2]) / 255.0
+                if y < cg.height / 2 {
+                    r1 += r; g1 += g; b1 += b; c1 += 1
+                } else {
+                    r2 += r; g2 += g; b2 += b; c2 += 1
+                }
+            }
+        }
+
+        // 适度压暗并提高饱和度，保证纯白歌词与按钮在任何封面下都保持极高可读性
+        func tone(_ r: Double, _ g: Double, _ b: Double, scale: Double) -> Color {
+            let rr = min(0.68, max(0.08, r * scale))
+            let gg = min(0.62, max(0.08, g * scale))
+            let bb = min(0.68, max(0.08, b * scale))
+            return Color(red: rr, green: gg, blue: bb)
+        }
+
+        let p = tone(r1 / max(1, c1), g1 / max(1, c1), b1 / max(1, c1), scale: 0.72)
+        let s = tone(r2 / max(1, c2), g2 / max(1, c2), b2 / max(1, c2), scale: 0.45)
+        return (p, s)
     }
 }

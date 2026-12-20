@@ -11,8 +11,8 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Codable {
     var displayName: String {
         switch self {
         case .system: return "跟随系统"
-        case .light: return "暖纸浅色"
-        case .dark: return "深松柏暗色"
+        case .light: return "浅色"
+        case .dark: return "深色"
         }
     }
 }
