@@ -46,7 +46,7 @@ jobs:
           ldid -SMolanMusic.entitlements Payload/MolanMusic.app/MolanMusic
           zip -qry MolanMusic-2.2.0-unsigned.ipa Payload
           ls -lh MolanMusic-2.2.0-unsigned.ipa
-          python3 verify.py MolanMusic-2.2.0-unsigned.ipa
+          python3 verify.py MolanMusic-2.2.0-unsigned.ipa 2.2.0
 
       - uses: actions/upload-artifact@v4
         with:
